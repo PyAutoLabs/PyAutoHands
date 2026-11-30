@@ -1328,26 +1328,6 @@ def execute_notebooks_in_folder(
             )
 
 
-STDERR_TAIL_LINES = 200
-
-
-def stderr_tail(text, lines: int = STDERR_TAIL_LINES) -> str:
-    """The last ``lines`` lines of a child's stream: what a PASS keeps.
-
-    Bounded, so a script that floods stderr costs the report 200 lines, not
-    its whole output, for the rest of the run.
-    """
-    if not text:
-        return ""
-    if isinstance(text, bytes):
-        text = text.decode("utf-8", errors="replace")
-    # Split on newlines only. (The runner captures in text mode, whose
-    # universal newlines already turn a progress bar's ``\r`` into lines, so
-    # a bar can still fill the tail; the noise itself is parsed from the full
-    # stream before the tail is cut, so it is never lost to that.)
-    return "\n".join(str(text).rstrip("\n").split("\n")[-lines:])
-
-
 def _parse_noise(stderr, stdout) -> dict:
     """A passing script's CLI noise, as ScriptResult keyword arguments.
 
@@ -1446,12 +1426,9 @@ def execute_script(f, report=None, env=None, extra_args=None):
             duration_seconds=duration,
             cap_seconds=timeout_secs,
             exit_code=0,
-            # A PASS keeps bounded stderr and stdout tails too (M7b,
-            # PyAutoHeart#380), and its noise is parsed here from the FULL
-            # streams, which are already in memory: only the parsed rows and
-            # the 200-line tails outlive this call.
-            stderr_tail=stderr_tail(getattr(result, "stderr", "")),
-            stdout_tail=stderr_tail(getattr(result, "stdout", "")),
+            # A PASS's CLI noise (M7b, PyAutoHeart#380) is parsed here from
+            # the FULL streams, which are already in memory; only the parsed
+            # rows outlive this call, never the output itself.
             **_parse_noise(getattr(result, "stderr", ""),
                            getattr(result, "stdout", "")),
         ))

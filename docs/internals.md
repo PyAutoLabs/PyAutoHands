@@ -159,10 +159,9 @@ every leg that is given `--report-dir`) puts four things in that directory:
   dataset persist beyond the job.
 - `cli_noise.json` — the **CLI-noise dataset** (schema `cli_noise/1`, the
   shape of PyAutoHeart's M7a unit-run plugin; PyAutoHeart#380 M7b). A passing
-  script's noise is parsed from its full captured streams (already in memory),
-  and only bounded 200-line stderr/stdout tails are kept on the result
-  (`build_util.stderr_tail`) — so a flood of output, a `\r` progress bar
-  included, can fill the stored tail but never hide a warning from the parse;
+  script's noise is parsed at execution time from its full captured streams
+  (already in memory), and only the parsed rows are kept — never the output
+  itself, so memory stays bounded and a flood of output cannot hide a warning;
   a FAIL's traceback tail is parsed instead. `autohands/cli_noise.py`
   reads Python warning lines (`<file>:<line>: <Category>Warning: <message>`,
   plus the indented source line under them) and default-format `logging`

@@ -101,12 +101,14 @@ def real_interpreter(monkeypatch):
     monkeypatch.setattr(build_util, "BUILD_PYTHON_INTERPRETER", sys.executable)
 
 
-def test_a_pass_keeps_its_stderr_tail_bounded(tmp_path, monkeypatch, real_interpreter):
+def test_a_pass_parses_its_full_stderr_and_keeps_no_output(tmp_path, monkeypatch,
+                                                          real_interpreter):
     monkeypatch.chdir(tmp_path)
     script = tmp_path / "loud.py"
     script.write_text(
         "import sys\n"
         "print('stdout is dropped')\n"
+        "print('WARNING:autofit:first', file=sys.stderr)\n"
         "for i in range(300):\n"
         "    print(f'err {i}', file=sys.stderr)\n"
     )
@@ -115,12 +117,11 @@ def test_a_pass_keeps_its_stderr_tail_bounded(tmp_path, monkeypatch, real_interp
 
     result = report.results[0]
     assert result.status == Status.PASSED
-    lines = result.stderr_tail.splitlines()
-    assert len(lines) == build_util.STDERR_TAIL_LINES == 200
-    assert lines[0] == "err 100" and lines[-1] == "err 299"
-    assert "stdout is dropped" not in result.stderr_tail
-    # The tail itself never reaches the per-run JSON.
-    assert "stderr_tail" not in result.to_dict()
+    assert [w["message"] for w in result.warnings] == ["first"]
+    # Nothing of the output itself is held for the rest of the run.
+    assert not any(isinstance(v, str) and "err 299" in v
+                   for v in vars(result).values())
+    assert "warnings" not in result.to_dict()
 
 
 # --- end to end through the runner ---------------------------------------------
@@ -161,7 +162,7 @@ def test_runner_writes_cli_noise_and_the_pass_is_unchanged(tmp_path):
     report = json.loads((out / "widgets__scripts__script.json").read_text())
     assert report["summary"] == {"passed": 2}
     # The per-run JSON's published shape is untouched.
-    assert all("warnings" not in r and "stderr_tail" not in r for r in report["results"])
+    assert all("warnings" not in r for r in report["results"])
 
     data = json.loads((out / "cli_noise.json").read_text())
     assert data["schema"] == "cli_noise/1"
@@ -348,8 +349,8 @@ def test_another_legs_error_survives_a_clean_leg(tmp_path):
 def test_full_stderr_is_parsed_so_a_flood_cannot_hide_an_early_warning(
         tmp_path, monkeypatch, real_interpreter):
     # The runner captures in text mode (universal newlines), so a ``\r``
-    # progress bar arrives as many lines and can fill the stored tail. The
-    # noise is parsed from the FULL stream, so it is never lost to that.
+    # progress bar arrives as a thousand lines. The noise is parsed from the
+    # FULL stream, so no tail can lose a warning to that.
     monkeypatch.chdir(tmp_path)
     script = tmp_path / "bar.py"
     script.write_text(
@@ -362,6 +363,4 @@ def test_full_stderr_is_parsed_so_a_flood_cannot_hide_an_early_warning(
 
     result = report.results[0]
     assert result.status == Status.PASSED
-    assert "early warning" not in result.stderr_tail  # pushed out of the tail
     assert [w["message"] for w in result.warnings] == ["early warning"]
-    assert len(result.stderr_tail.split("\n")) == build_util.STDERR_TAIL_LINES

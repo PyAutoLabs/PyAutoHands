@@ -82,17 +82,12 @@ class ScriptResult:
     # "expires"}), so Heart can tell whether that entry is still active when
     # it reads a rehearsal that never ran the script.
     quarantine_entry: Optional[dict] = None
-    # A PASS's last 200 stderr lines (``build_util.stderr_tail``), and the
-    # warnings / log lines parsed from its full streams (by execute_script)
-    # or from a FAIL's traceback (M7b,
-    # PyAutoHeart#380). Neither is written into the per-run JSON, whose shape
-    # is a published interface: the per-script rows reach consumers through
+    # The warnings / log lines parsed from a PASS's full streams (by
+    # ``build_util.execute_script``) or from a FAIL's traceback (M7b,
+    # PyAutoHeart#380). Not written into the per-run JSON, whose shape is a
+    # published interface: the per-script rows reach consumers through
     # cli_noise.json (its ``scripts`` map), the way timings reach them through
     # smoke_timings.json.
-    stderr_tail: Optional[str] = None
-    # A PASS's last 200 stdout lines: only the workspaces' configured log
-    # format is ever read from it (``cli_noise.parse_stdout``).
-    stdout_tail: Optional[str] = None
     warnings: Optional[list] = None
     # Why ``warnings`` could not be parsed, when it could not.
     noise_error: Optional[str] = None
@@ -162,12 +157,10 @@ class ScriptResult:
         return d
 
     def noise_text(self) -> str:
-        """The stderr this entry's warnings are parsed from: a PASS's kept
-        tail, else a failed script's traceback (its last 200 lines). Never a
-        notebook's: its stderr is nbconvert's, not the notebook's own. (Stdout
-        is read separately, and only for the configured log format.)"""
-        if self.stderr_tail:
-            return self.stderr_tail
+        """The stderr a FAILED script's warnings are parsed from: its
+        traceback (the last 200 lines). A PASS is parsed from its full streams
+        at execution time instead. Never a notebook's: its stderr is
+        nbconvert's, not the notebook's own."""
         if (self.status == Status.FAILED and self.traceback
                 and not self.file.endswith(".ipynb")):
             return "\n".join(self.traceback.splitlines()[-200:])
@@ -465,9 +458,8 @@ class RunReport:
                 continue
             try:
                 text = r.noise_text()
-                stdout = r.stdout_tail or ""
-                if text or stdout:
-                    r.warnings = cli_noise.parse_streams(text, stdout)
+                if text:
+                    r.warnings = cli_noise.parse_stderr(text)
             except Exception as exc:  # noqa: BLE001 - the whole point
                 r.warnings = None
                 self.noise_errors.append((entry, "parse: %r" % (exc,)))
