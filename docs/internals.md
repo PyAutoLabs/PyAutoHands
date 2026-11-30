@@ -126,7 +126,7 @@ All scripts in `autohands/` are run from within a checked-out workspace director
 ### What `--report-dir` contains
 
 Every `RunReport.write()` (so `run_python.py`, `run.py` and `generate.py`, on
-every leg that is given `--report-dir`) puts three things in that directory:
+every leg that is given `--report-dir`) puts four things in that directory:
 
 - `<project>__<dir>__<run_type>.json` — the per-run report. Read by
   PyAutoHeart's `script_timing` (which globs `*__script.json`) and, via
@@ -157,6 +157,34 @@ every leg that is given `--report-dir`) puts three things in that directory:
   nothing is appended. PyAutoHeart's reusable `smoke-tests.yml` uploads the
   report directory as `smoke-timings-<python-version>`, which is what makes the
   dataset persist beyond the job.
+- `cli_noise.json` — the **CLI-noise dataset** (schema `cli_noise/1`, the
+  shape of PyAutoHeart's M7a unit-run plugin; PyAutoHeart#380 M7b). A passing
+  script's noise is parsed at execution time from its full captured streams
+  (already in memory), and only the parsed rows are kept — never the output
+  itself, so memory stays bounded and a flood of output cannot hide a warning;
+  a FAIL's traceback tail is parsed instead. `autohands/cli_noise.py`
+  reads Python warning lines (`<file>:<line>: <Category>Warning: <message>`,
+  plus the indented source line under them) and default-format `logging`
+  lines (`WARNING:<logger>:<message>`, `ERROR`, `CRITICAL`) from **stderr**.
+  Stdout is not scanned for anything a tutorial could print, with ONE
+  exception: the workspaces' `config/logging.yaml` sends the root logger to
+  stdout as `'%(asctime)s - %(name)s - %(levelname)s - %(message)s'`, so real
+  library logs in a smoke run are on stdout. Only that exact format, fully
+  anchored (`2026-11-30 10:54:13,543 - autofit.x - WARNING - msg`), at
+  WARNING/ERROR/CRITICAL, is recorded from stdout; a tutorial `print` that
+  looks like a warning never is. `records` holds one row per
+  distinct `{warncls, module, first line of the message}` with a `count`;
+  `module` comes from the warning's file (`site-packages` / stdlib stripped,
+  a PyAuto package directory, or `<script>` for a workspace file, with
+  `path` as evidence), `first_nodeid` is the first script that emitted it, and
+  `origin` is `first_party` for PyAuto packages and workspace scripts. The key
+  is NOT normalised here — the Heart re-keys every record on ingest from
+  `raw_example` / `warncls` / `module`. A `scripts` map keeps each script's
+  rows so later legs merge by script, like the timings. The capture can never
+  change an outcome: any failure is written into the file as `error` (with
+  empty `records` when nothing could be built; `error_by` names the script or
+  leg it belongs to, so a clean re-run clears it), and `aggregate_results`
+  skips the file by name.
 
 ## Architecture
 

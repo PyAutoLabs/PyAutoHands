@@ -116,6 +116,7 @@ INTERNAL_MODULES=(
   build_util            # shared py_to_notebook machinery
   env_config            # env-profile resolution library
   result_collector      # per-run JSON result library
+  cli_noise             # smoke-run CLI-noise parser + cli_noise.json writer (M7b)
   generate_autofit      # generate.py's autofit-specific branch
   rehearsed_commits     # release.yml helper: pins/resolves the rehearsed library commits (#337)
 )

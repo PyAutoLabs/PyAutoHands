@@ -1328,6 +1328,19 @@ def execute_notebooks_in_folder(
             )
 
 
+def _parse_noise(stderr, stdout) -> dict:
+    """A passing script's CLI noise, as ScriptResult keyword arguments.
+
+    Never raises: a parse failure becomes ``noise_error`` (written into
+    cli_noise.json as ``error``) and the script's PASS is untouched.
+    """
+    try:
+        import cli_noise
+        return {"warnings": cli_noise.parse_streams(stderr or "", stdout or "")}
+    except Exception as exc:  # noqa: BLE001 - must never fail a script
+        return {"warnings": None, "noise_error": "parse: %r" % (exc,)}
+
+
 def execute_script(f, report=None, env=None, extra_args=None):
     args = [BUILD_PYTHON_INTERPRETER, f]
     effective_env = os.environ if env is None else env
@@ -1413,6 +1426,11 @@ def execute_script(f, report=None, env=None, extra_args=None):
             duration_seconds=duration,
             cap_seconds=timeout_secs,
             exit_code=0,
+            # A PASS's CLI noise (M7b, PyAutoHeart#380) is parsed here from
+            # the FULL streams, which are already in memory; only the parsed
+            # rows outlive this call, never the output itself.
+            **_parse_noise(getattr(result, "stderr", ""),
+                           getattr(result, "stdout", "")),
         ))
 
 

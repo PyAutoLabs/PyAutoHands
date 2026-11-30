@@ -136,11 +136,13 @@ def aggregate(results_dir: Path) -> dict:
     """Read all JSON result files and produce a consolidated report."""
     # The timing dataset lives in the same directory but is not a run report —
     # it has no ``results`` key and would enter ``runs`` as an empty phantom
-    # run, so it is excluded by name here rather than by shape.
-    from result_collector import TIMINGS_FILENAME
+    # run, so it is excluded by name here rather than by shape. The CLI-noise
+    # dataset (``cli_noise.json``, M7b) is the same kind of sidecar.
+    from result_collector import NOISE_FILENAME, TIMINGS_FILENAME
 
+    sidecars = {TIMINGS_FILENAME, NOISE_FILENAME}
     json_files = sorted(
-        p for p in results_dir.glob("**/*.json") if p.name != TIMINGS_FILENAME
+        p for p in results_dir.glob("**/*.json") if p.name not in sidecars
     )
     if not json_files:
         print(f"No JSON result files found in {results_dir}", file=sys.stderr)
