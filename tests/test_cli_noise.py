@@ -232,3 +232,136 @@ def test_a_crashing_writer_still_leaves_an_error_file(tmp_path, monkeypatch):
     data = json.loads((tmp_path / "cli_noise.json").read_text())
     assert "writer exploded" in data["error"]
     assert data["schema"] == "cli_noise/1" and data["records"] == []
+
+
+# --- review round 1 ------------------------------------------------------------
+
+# The format the workspaces' config/logging.yaml gives the root logger's
+# console handler, whose stream is ext://sys.stdout.
+WORKSPACE_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+
+
+def test_stdout_records_only_the_configured_log_format_at_warning_and_above():
+    stdout = "\n".join([
+        "2026-11-30 10:54:13,543 - autofit.non_linear.search - WARNING - af warn",
+        "2026-11-30 10:54:13,544 - jax._src.xla_bridge - ERROR - no gpu",
+        "2026-11-30 10:54:13,545 - autofit - INFO - info is not noise",
+        "WARNING:autofit:a tutorial print in the default format",
+        "/ws/scripts/a.py:3: UserWarning: a stdout warning lookalike",
+        "Note - WARNING - prose, not a log line",
+        "2026-11-30 10:54:13,546 - autofit - WARNING - ",
+        "x 2026-11-30 10:54:13,547 - autofit - WARNING - not anchored",
+    ])
+    assert cli_noise.parse_stdout(stdout) == [
+        {"kind": "log", "category": "log.WARNING",
+         "logger": "autofit.non_linear.search", "message": "af warn"},
+        {"kind": "log", "category": "log.ERROR",
+         "logger": "jax._src.xla_bridge", "message": "no gpu"},
+    ]
+
+
+CONFIGURED_LOGGER = f"""\
+import logging, logging.config, sys
+logging.config.dictConfig({{
+    "version": 1, "disable_existing_loggers": False,
+    "handlers": {{"console": {{"class": "logging.StreamHandler", "level": "INFO",
+                              "stream": "ext://sys.stdout", "formatter": "f"}}}},
+    "root": {{"level": "INFO", "handlers": ["console"]}},
+    "formatters": {{"f": {{"format": "{WORKSPACE_LOG_FORMAT}"}}}},
+}})
+logging.getLogger("autofit.non_linear.search").warning("af warn")
+logging.getLogger("autofit").info("af info")
+print("WARNING:autofit:a tutorial print")
+print("/ws/scripts/a.py:3: UserWarning: a stdout lookalike")
+"""
+
+
+def test_a_configured_format_warning_on_stdout_is_recorded(tmp_path, monkeypatch,
+                                                           real_interpreter):
+    monkeypatch.chdir(tmp_path)
+    script = tmp_path / "logs.py"
+    script.write_text(CONFIGURED_LOGGER)
+    report = RunReport(project="widgets", directory="scripts", run_type="script")
+    build_util.execute_script(str(script), report=report, env=dict(os.environ))
+    report.write(tmp_path / "out")
+
+    assert report.results[0].status == Status.PASSED
+    data = json.loads((tmp_path / "out" / "cli_noise.json").read_text())
+    assert [(r["warncls"], r["module"], r["raw_example"], r["origin"])
+            for r in data["records"]] == [
+        ("log.WARNING", "autofit.non_linear.search", "af warn", "first_party")]
+
+
+def test_repeats_do_not_hide_a_later_distinct_warning(tmp_path, monkeypatch,
+                                                      real_interpreter):
+    monkeypatch.chdir(tmp_path)
+    script = tmp_path / "many.py"
+    script.write_text(
+        "import sys\n"
+        "for _ in range(60):\n"
+        "    print('WARNING:autofit:same again', file=sys.stderr)\n"
+        "print('WARNING:autofit:the distinct one', file=sys.stderr)\n"
+    )
+    report = RunReport(project="widgets", directory="scripts", run_type="script")
+    build_util.execute_script(str(script), report=report, env=dict(os.environ))
+    report.write(tmp_path / "out")
+
+    data = json.loads((tmp_path / "out" / "cli_noise.json").read_text())
+    counts = {r["raw_example"]: r["count"] for r in data["records"]}
+    assert counts == {"same again": 60, "the distinct one": 1}
+
+
+def test_aggregate_results_counts_no_phantom_run_for_cli_noise(tmp_path):
+    from aggregate_results import aggregate
+
+    report = RunReport(project="widgets", directory="scripts", run_type="script")
+    from result_collector import ScriptResult
+    report.results.append(ScriptResult(file="scripts/a.py", status=Status.PASSED,
+                                       duration_seconds=1.0, cap_seconds=300,
+                                       exit_code=0))
+    report.write(tmp_path)
+    (tmp_path / "cli_noise.json").write_text(json.dumps(
+        {"schema": "cli_noise/1", "repo": "widgets", "records": []}))
+
+    out = aggregate(tmp_path)
+    assert len(out["runs"]) == 1
+    assert out["runs"][0]["project"] == "widgets"
+
+
+def test_a_clean_rerun_clears_a_stale_error(tmp_path):
+    cli_noise.write(tmp_path, "widgets", {"scripts/a.py": []},
+                    {"scripts/a.py": "parse: RuntimeError('boom')"}, leg="L")
+    assert "boom" in json.loads((tmp_path / "cli_noise.json").read_text())["error"]
+
+    cli_noise.write(tmp_path, "widgets", {"scripts/a.py": []}, {}, leg="L")
+    data = json.loads((tmp_path / "cli_noise.json").read_text())
+    assert "error" not in data and "errors" not in data
+
+
+def test_another_legs_error_survives_a_clean_leg(tmp_path):
+    cli_noise.write(tmp_path, "widgets", {"scripts/a.py": []},
+                    {"scripts/a.py": "parse: boom"}, leg="scripts")
+    cli_noise.write(tmp_path, "widgets", {"notebooks/b.ipynb": []}, {}, leg="notebooks")
+    assert json.loads((tmp_path / "cli_noise.json").read_text())["error"] == "parse: boom"
+
+
+def test_full_stderr_is_parsed_so_a_flood_cannot_hide_an_early_warning(
+        tmp_path, monkeypatch, real_interpreter):
+    # The runner captures in text mode (universal newlines), so a ``\r``
+    # progress bar arrives as many lines and can fill the stored tail. The
+    # noise is parsed from the FULL stream, so it is never lost to that.
+    monkeypatch.chdir(tmp_path)
+    script = tmp_path / "bar.py"
+    script.write_text(
+        "import sys, warnings\n"
+        "warnings.warn('early warning', stacklevel=1)\n"
+        "sys.stderr.write(''.join(f'\\r{i}%' for i in range(1000)) + '\\n')\n"
+    )
+    report = RunReport(project="widgets", directory="scripts", run_type="script")
+    build_util.execute_script(str(script), report=report, env=dict(os.environ))
+
+    result = report.results[0]
+    assert result.status == Status.PASSED
+    assert "early warning" not in result.stderr_tail  # pushed out of the tail
+    assert [w["message"] for w in result.warnings] == ["early warning"]
+    assert len(result.stderr_tail.split("\n")) == build_util.STDERR_TAIL_LINES

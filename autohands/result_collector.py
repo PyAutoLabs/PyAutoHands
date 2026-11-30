@@ -83,13 +83,19 @@ class ScriptResult:
     # it reads a rehearsal that never ran the script.
     quarantine_entry: Optional[dict] = None
     # A PASS's last 200 stderr lines (``build_util.stderr_tail``), and the
-    # warnings / log lines parsed from it or from a FAIL's traceback (M7b,
+    # warnings / log lines parsed from its full streams (by execute_script)
+    # or from a FAIL's traceback (M7b,
     # PyAutoHeart#380). Neither is written into the per-run JSON, whose shape
     # is a published interface: the per-script rows reach consumers through
     # cli_noise.json (its ``scripts`` map), the way timings reach them through
     # smoke_timings.json.
     stderr_tail: Optional[str] = None
+    # A PASS's last 200 stdout lines: only the workspaces' configured log
+    # format is ever read from it (``cli_noise.parse_stdout``).
+    stdout_tail: Optional[str] = None
     warnings: Optional[list] = None
+    # Why ``warnings`` could not be parsed, when it could not.
+    noise_error: Optional[str] = None
 
     @property
     def was_timed(self) -> bool:
@@ -157,9 +163,9 @@ class ScriptResult:
 
     def noise_text(self) -> str:
         """The stderr this entry's warnings are parsed from: a PASS's kept
-        tail, else a failed script's traceback (its last 200 lines). Stdout
-        never, and never a notebook's: its stderr is nbconvert's, not the
-        notebook's own."""
+        tail, else a failed script's traceback (its last 200 lines). Never a
+        notebook's: its stderr is nbconvert's, not the notebook's own. (Stdout
+        is read separately, and only for the configured log format.)"""
         if self.stderr_tail:
             return self.stderr_tail
         if (self.status == Status.FAILED and self.traceback
@@ -431,6 +437,9 @@ class RunReport:
 
     # --- CLI noise (M7b, PyAutoHeart#380) --------------------------------------
 
+    def _noise_leg(self) -> str:
+        return "<leg %s/%s/%s>" % (self.project, self.directory, self.run_type)
+
     def noise_repo(self) -> str:
         return os.environ.get("CLI_NOISE_REPO") or self.project
 
@@ -445,17 +454,23 @@ class RunReport:
         try:
             import cli_noise
         except Exception as exc:  # noqa: BLE001
-            self.noise_errors.append("cli_noise import failed: %r" % (exc,))
+            self.noise_errors.append((self._noise_leg(), "cli_noise import failed: %r" % (exc,)))
             return
         for r in self.results:
+            entry = workspace_relative(r.file)
+            if r.noise_error:
+                self.noise_errors.append((entry, r.noise_error))
+                continue
+            if r.warnings is not None:  # already parsed from the full streams
+                continue
             try:
                 text = r.noise_text()
-                if text:
-                    r.warnings = cli_noise.parse_stderr(text)[:cli_noise.MAX_PER_SCRIPT]
+                stdout = r.stdout_tail or ""
+                if text or stdout:
+                    r.warnings = cli_noise.parse_streams(text, stdout)
             except Exception as exc:  # noqa: BLE001 - the whole point
                 r.warnings = None
-                self.noise_errors.append(
-                    "parse %s: %r" % (workspace_relative(r.file), exc))
+                self.noise_errors.append((entry, "parse: %r" % (exc,)))
 
     def write_cli_noise(self, output_dir: Path):
         """Write ``cli_noise.json`` (schema ``cli_noise/1``) beside the
@@ -469,7 +484,9 @@ class RunReport:
         try:
             if not hasattr(self, "noise_errors"):
                 self.parse_warnings()
-            errors = list(getattr(self, "noise_errors", []) or [])
+            errors = {}
+            for key, message in getattr(self, "noise_errors", []) or []:
+                errors.setdefault(key, message)
             mine = {}
             for r in self.results:
                 if r.status == Status.SKIPPED or not r.was_timed:
@@ -478,8 +495,9 @@ class RunReport:
                 try:
                     mine[entry] = cli_noise.records_for(repo, entry, r.warnings or [])
                 except Exception as exc:  # noqa: BLE001
-                    errors.append("records %s: %r" % (entry, exc))
-            return cli_noise.write(output_dir, repo, mine, errors)
+                    errors.setdefault(entry, "records: %r" % (exc,))
+            return cli_noise.write(output_dir, repo, mine, errors,
+                                   leg=self._noise_leg())
         except Exception as exc:  # noqa: BLE001
             print(f"  [cli noise] capture failed: {exc!r}")
             return _write_noise_error(path, repo, "write: %r" % (exc,))

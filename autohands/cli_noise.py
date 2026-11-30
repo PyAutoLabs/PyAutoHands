@@ -3,15 +3,21 @@
 PyAutoHeart#380's M7a recorder writes ``test-results/cli_noise.json`` for the
 libraries' unit runs (``heart/pytest_cli_noise.py``). This module is the same
 dataset for the workspace smoke runs: the Python warnings and the
-WARNING-or-above log lines a script writes to **stderr**, parsed from the tail
-``build_util.execute_script`` keeps, one row per distinct record with a count.
+WARNING-or-above log lines a script writes to **stderr**, parsed by
+``build_util.execute_script`` from a passing script's full stderr (and its
+stdout's configured log lines), one row per distinct record with a count.
 The file lands next to ``smoke_timings.json`` in the report dir, so Heart's
 ``smoke-timings-<py>`` artifact carries it and Heart's M7c reader
 (``heart/checks/cli_noise.py``) ingests it.
 
-Stdout is never scanned: tutorial scripts print on purpose.
+Stdout is not scanned for anything a tutorial could print: tutorial scripts
+print on purpose. The ONE stdout exception is the workspaces' own configured
+log format (``config/logging.yaml`` sends the root logger to stdout as
+``<asctime> - <logger> - <LEVEL> - <message>``), matched by a fully anchored
+regex at WARNING and above only -- without it, every real library log record
+in a smoke run would be missed. See ``parse_stdout``.
 
-Two lines are recognised:
+Two stderr lines are recognised:
 
 * Python's warning format, ``<file>:<line>: <Category>: <message>``, followed
   by the indented source line ``warnings`` prints under it (consumed, kept as
@@ -78,7 +84,8 @@ def parse_stderr(text: Optional[str]) -> List[dict]:
     "log.<LEVEL>", "logger", "message"}``. Anything else is ignored.
     """
     out: List[dict] = []
-    lines = (text or "").splitlines()
+    # Split on newlines only: a ``\r`` progress bar is one line, not many.
+    lines = [ln.rstrip("\r") for ln in (text or "").split("\n")]
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -111,6 +118,40 @@ def parse_stderr(text: Optional[str]) -> List[dict]:
                 "message": m.group("msg").strip(),
             })
     return out
+
+
+# The workspaces' ``config/logging.yaml`` (autolens_workspace and its
+# siblings) points the root logger's console handler at ``ext://sys.stdout``
+# with ``'%(asctime)s - %(name)s - %(levelname)s - %(message)s'``, so a smoke
+# run's real library log records land on STDOUT, not stderr. This is the one
+# stdout exception, and it is deliberately narrow: only a line that is that
+# exact format, fully anchored, at WARNING or above. A tutorial ``print`` --
+# including one that looks like a warning -- is never recorded.
+_STDOUT_LOG_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} - (?P<logger>\S+) - "
+    r"(?P<level>WARNING|ERROR|CRITICAL) - (?P<msg>.+)$"
+)
+
+
+def parse_stdout(text: Optional[str]) -> List[dict]:
+    """The configured-format WARNING+ log lines in ``text``; nothing else."""
+    out: List[dict] = []
+    for line in (text or "").split("\n"):
+        m = _STDOUT_LOG_RE.match(line.rstrip("\r"))
+        if m:
+            out.append({
+                "kind": "log",
+                "category": "log." + m.group("level"),
+                "logger": m.group("logger"),
+                "message": m.group("msg").strip(),
+            })
+    return out
+
+
+def parse_streams(stderr: Optional[str], stdout: Optional[str]) -> List[dict]:
+    """A script's noise: everything ``parse_stderr`` finds in its stderr,
+    plus the configured-format log lines in its stdout."""
+    return parse_stderr(stderr) + parse_stdout(stdout)
 
 
 # --- module and origin --------------------------------------------------------
@@ -252,7 +293,7 @@ def aggregate(by_script: dict) -> List[dict]:
     return sorted(out.values(), key=lambda r: r["key"])
 
 
-def payload(repo: str, by_script: dict, errors: List[str]) -> dict:
+def payload(repo: str, by_script: dict, errors: dict) -> dict:
     out = {
         "schema": SCHEMA,
         "repo": repo,
@@ -266,20 +307,29 @@ def payload(repo: str, by_script: dict, errors: List[str]) -> dict:
         "scripts": {k: by_script[k] for k in sorted(by_script)},
     }
     if errors:
-        out["error"] = errors[0]
-        out["errors"] = len(errors)
+        # ``error`` / ``errors`` are what Heart reads (the plugin's first error
+        # and the count); ``error_by`` keeps each one under the script (or the
+        # leg) it belongs to, so a clean re-run of that script clears it.
+        ordered = [errors[k] for k in sorted(errors)]
+        out["error"] = ordered[0]
+        out["errors"] = len(ordered)
+        out["error_by"] = {k: errors[k] for k in sorted(errors)}
     return out
 
 
-def write(output_dir: Path, repo: str, mine: dict, errors: List[str]) -> Path:
+def write(output_dir: Path, repo: str, mine: dict, errors: dict,
+          leg: str = "") -> Path:
     """Merge this leg's per-script rows into ``<output_dir>/cli_noise.json``.
 
     Scripts this leg ran replace their earlier rows; other scripts' rows (a
-    different leg's) are kept. An unreadable or foreign file is replaced.
+    different leg's) are kept. ``errors`` maps a script entry (or ``leg``, for
+    an error belonging to no one script) to its message; an earlier error
+    under a script this leg re-ran, or under this leg, is dropped, so a clean
+    re-run clears a stale ``error``. An unreadable or foreign file is replaced.
     """
     path = Path(output_dir) / FILENAME
     by_script: dict = {}
-    prior_error = None
+    merged_errors: dict = {}
     if path.exists():
         try:
             existing = json.loads(path.read_text(encoding="utf-8"))
@@ -290,11 +340,13 @@ def write(output_dir: Path, repo: str, mine: dict, errors: List[str]) -> Path:
             if isinstance(scripts, dict):
                 by_script.update(
                     {k: v for k, v in scripts.items() if isinstance(v, list)})
-            prior_error = existing.get("error")
+            prior = existing.get("error_by")
+            if isinstance(prior, dict):
+                merged_errors.update({
+                    str(k): str(v) for k, v in prior.items()
+                    if k not in mine and k != leg})
     by_script.update(mine)
-    if not errors and prior_error:
-        errors = [str(prior_error)]
-    path.write_text(json.dumps(payload(repo, by_script, errors), indent=1,
+    merged_errors.update({str(k): str(v) for k, v in (errors or {}).items()})
+    path.write_text(json.dumps(payload(repo, by_script, merged_errors), indent=1,
                                sort_keys=True) + "\n", encoding="utf-8")
     return path
-

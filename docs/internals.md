@@ -159,12 +159,21 @@ every leg that is given `--report-dir`) puts four things in that directory:
   dataset persist beyond the job.
 - `cli_noise.json` — the **CLI-noise dataset** (schema `cli_noise/1`, the
   shape of PyAutoHeart's M7a unit-run plugin; PyAutoHeart#380 M7b). A passing
-  script keeps the last 200 lines of its **stderr** (`build_util.stderr_tail`;
-  a failure's traceback is used for a FAIL), and `autohands/cli_noise.py`
-  parses Python warning lines (`<file>:<line>: <Category>Warning: <message>`,
+  script's noise is parsed from its full captured streams (already in memory),
+  and only bounded 200-line stderr/stdout tails are kept on the result
+  (`build_util.stderr_tail`) — so a flood of output, a `\r` progress bar
+  included, can fill the stored tail but never hide a warning from the parse;
+  a FAIL's traceback tail is parsed instead. `autohands/cli_noise.py`
+  reads Python warning lines (`<file>:<line>: <Category>Warning: <message>`,
   plus the indented source line under them) and default-format `logging`
-  lines (`WARNING:<logger>:<message>`, `ERROR`, `CRITICAL`) out of it. Stdout
-  is never scanned: tutorials print on purpose. `records` holds one row per
+  lines (`WARNING:<logger>:<message>`, `ERROR`, `CRITICAL`) from **stderr**.
+  Stdout is not scanned for anything a tutorial could print, with ONE
+  exception: the workspaces' `config/logging.yaml` sends the root logger to
+  stdout as `'%(asctime)s - %(name)s - %(levelname)s - %(message)s'`, so real
+  library logs in a smoke run are on stdout. Only that exact format, fully
+  anchored (`2026-11-30 10:54:13,543 - autofit.x - WARNING - msg`), at
+  WARNING/ERROR/CRITICAL, is recorded from stdout; a tutorial `print` that
+  looks like a warning never is. `records` holds one row per
   distinct `{warncls, module, first line of the message}` with a `count`;
   `module` comes from the warning's file (`site-packages` / stdlib stripped,
   a PyAuto package directory, or `<script>` for a workspace file, with
@@ -174,8 +183,9 @@ every leg that is given `--report-dir`) puts four things in that directory:
   `raw_example` / `warncls` / `module`. A `scripts` map keeps each script's
   rows so later legs merge by script, like the timings. The capture can never
   change an outcome: any failure is written into the file as `error` (with
-  empty `records` when nothing could be built), and `aggregate_results` skips
-  the file by name.
+  empty `records` when nothing could be built; `error_by` names the script or
+  leg it belongs to, so a clean re-run clears it), and `aggregate_results`
+  skips the file by name.
 
 ## Architecture
 

@@ -1332,7 +1332,7 @@ STDERR_TAIL_LINES = 200
 
 
 def stderr_tail(text, lines: int = STDERR_TAIL_LINES) -> str:
-    """The last ``lines`` lines of a child's stderr: what a PASS keeps.
+    """The last ``lines`` lines of a child's stream: what a PASS keeps.
 
     Bounded, so a script that floods stderr costs the report 200 lines, not
     its whole output, for the rest of the run.
@@ -1341,7 +1341,24 @@ def stderr_tail(text, lines: int = STDERR_TAIL_LINES) -> str:
         return ""
     if isinstance(text, bytes):
         text = text.decode("utf-8", errors="replace")
-    return "\n".join(str(text).splitlines()[-lines:])
+    # Split on newlines only. (The runner captures in text mode, whose
+    # universal newlines already turn a progress bar's ``\r`` into lines, so
+    # a bar can still fill the tail; the noise itself is parsed from the full
+    # stream before the tail is cut, so it is never lost to that.)
+    return "\n".join(str(text).rstrip("\n").split("\n")[-lines:])
+
+
+def _parse_noise(stderr, stdout) -> dict:
+    """A passing script's CLI noise, as ScriptResult keyword arguments.
+
+    Never raises: a parse failure becomes ``noise_error`` (written into
+    cli_noise.json as ``error``) and the script's PASS is untouched.
+    """
+    try:
+        import cli_noise
+        return {"warnings": cli_noise.parse_streams(stderr or "", stdout or "")}
+    except Exception as exc:  # noqa: BLE001 - must never fail a script
+        return {"warnings": None, "noise_error": "parse: %r" % (exc,)}
 
 
 def execute_script(f, report=None, env=None, extra_args=None):
@@ -1429,10 +1446,14 @@ def execute_script(f, report=None, env=None, extra_args=None):
             duration_seconds=duration,
             cap_seconds=timeout_secs,
             exit_code=0,
-            # A PASS keeps its stderr tail too (M7b, PyAutoHeart#380): it is
-            # where a passing script's warnings and log lines are, which the
-            # report parses into cli_noise.json. Stdout is still dropped.
+            # A PASS keeps bounded stderr and stdout tails too (M7b,
+            # PyAutoHeart#380), and its noise is parsed here from the FULL
+            # streams, which are already in memory: only the parsed rows and
+            # the 200-line tails outlive this call.
             stderr_tail=stderr_tail(getattr(result, "stderr", "")),
+            stdout_tail=stderr_tail(getattr(result, "stdout", "")),
+            **_parse_noise(getattr(result, "stderr", ""),
+                           getattr(result, "stdout", "")),
         ))
 
 
