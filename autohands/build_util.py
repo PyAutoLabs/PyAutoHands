@@ -1328,6 +1328,22 @@ def execute_notebooks_in_folder(
             )
 
 
+STDERR_TAIL_LINES = 200
+
+
+def stderr_tail(text, lines: int = STDERR_TAIL_LINES) -> str:
+    """The last ``lines`` lines of a child's stderr: what a PASS keeps.
+
+    Bounded, so a script that floods stderr costs the report 200 lines, not
+    its whole output, for the rest of the run.
+    """
+    if not text:
+        return ""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", errors="replace")
+    return "\n".join(str(text).splitlines()[-lines:])
+
+
 def execute_script(f, report=None, env=None, extra_args=None):
     args = [BUILD_PYTHON_INTERPRETER, f]
     effective_env = os.environ if env is None else env
@@ -1413,6 +1429,10 @@ def execute_script(f, report=None, env=None, extra_args=None):
             duration_seconds=duration,
             cap_seconds=timeout_secs,
             exit_code=0,
+            # A PASS keeps its stderr tail too (M7b, PyAutoHeart#380): it is
+            # where a passing script's warnings and log lines are, which the
+            # report parses into cli_noise.json. Stdout is still dropped.
+            stderr_tail=stderr_tail(getattr(result, "stderr", "")),
         ))
 
 

@@ -19,6 +19,10 @@ from typing import List, Optional
 # invocations produced them.
 TIMINGS_FILENAME = "smoke_timings.json"
 TIMINGS_SCHEMA = "smoke_timings/1"
+# The CLI-noise dataset (``cli_noise/1``, M7b), written beside the timings by
+# ``cli_noise.write``. Named here too so readers that glob the report dir can
+# skip it without importing the writer.
+NOISE_FILENAME = "cli_noise.json"
 
 
 class Status(str, Enum):
@@ -78,6 +82,14 @@ class ScriptResult:
     # "expires"}), so Heart can tell whether that entry is still active when
     # it reads a rehearsal that never ran the script.
     quarantine_entry: Optional[dict] = None
+    # A PASS's last 200 stderr lines (``build_util.stderr_tail``), and the
+    # warnings / log lines parsed from it or from a FAIL's traceback (M7b,
+    # PyAutoHeart#380). Neither is written into the per-run JSON, whose shape
+    # is a published interface: the per-script rows reach consumers through
+    # cli_noise.json (its ``scripts`` map), the way timings reach them through
+    # smoke_timings.json.
+    stderr_tail: Optional[str] = None
+    warnings: Optional[list] = None
 
     @property
     def was_timed(self) -> bool:
@@ -142,6 +154,18 @@ class ScriptResult:
         if self.quarantine_entry is not None:
             d["quarantine_entry"] = dict(self.quarantine_entry)
         return d
+
+    def noise_text(self) -> str:
+        """The stderr this entry's warnings are parsed from: a PASS's kept
+        tail, else a failed script's traceback (its last 200 lines). Stdout
+        never, and never a notebook's: its stderr is nbconvert's, not the
+        notebook's own."""
+        if self.stderr_tail:
+            return self.stderr_tail
+        if (self.status == Status.FAILED and self.traceback
+                and not self.file.endswith(".ipynb")):
+            return "\n".join(self.traceback.splitlines()[-200:])
+        return ""
 
 
 @dataclasses.dataclass
@@ -405,12 +429,68 @@ class RunReport:
             return False
         return True
 
+    # --- CLI noise (M7b, PyAutoHeart#380) --------------------------------------
+
+    def noise_repo(self) -> str:
+        return os.environ.get("CLI_NOISE_REPO") or self.project
+
+    def parse_warnings(self) -> None:
+        """Fill each executed entry's ``warnings`` from its stderr.
+
+        Never raises: a parse error on one entry is remembered in
+        ``noise_errors`` (and written into cli_noise.json as ``error``), and
+        that entry simply carries no warnings. It can never change a status.
+        """
+        self.noise_errors = []
+        try:
+            import cli_noise
+        except Exception as exc:  # noqa: BLE001
+            self.noise_errors.append("cli_noise import failed: %r" % (exc,))
+            return
+        for r in self.results:
+            try:
+                text = r.noise_text()
+                if text:
+                    r.warnings = cli_noise.parse_stderr(text)[:cli_noise.MAX_PER_SCRIPT]
+            except Exception as exc:  # noqa: BLE001 - the whole point
+                r.warnings = None
+                self.noise_errors.append(
+                    "parse %s: %r" % (workspace_relative(r.file), exc))
+
+    def write_cli_noise(self, output_dir: Path):
+        """Write ``cli_noise.json`` (schema ``cli_noise/1``) beside the
+        timings. Never raises: any failure is written as ``{"error": ...}``."""
+        repo = self.noise_repo()
+        path = output_dir / NOISE_FILENAME
+        try:
+            import cli_noise
+        except Exception as exc:  # noqa: BLE001
+            return _write_noise_error(path, repo, "cli_noise import failed: %r" % (exc,))
+        try:
+            if not hasattr(self, "noise_errors"):
+                self.parse_warnings()
+            errors = list(getattr(self, "noise_errors", []) or [])
+            mine = {}
+            for r in self.results:
+                if r.status == Status.SKIPPED or not r.was_timed:
+                    continue
+                entry = workspace_relative(r.file)
+                try:
+                    mine[entry] = cli_noise.records_for(repo, entry, r.warnings or [])
+                except Exception as exc:  # noqa: BLE001
+                    errors.append("records %s: %r" % (entry, exc))
+            return cli_noise.write(output_dir, repo, mine, errors)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [cli noise] capture failed: {exc!r}")
+            return _write_noise_error(path, repo, "write: %r" % (exc,))
+
     def write(self, output_dir: Path):
         self.completed_at = datetime.datetime.now().isoformat()
         output_dir.mkdir(parents=True, exist_ok=True)
         safe_dir = self.directory.replace("/", "__")
         base = f"{self.project}__{safe_dir}__{self.run_type}"
 
+        self.parse_warnings()
         json_path = output_dir / f"{base}.json"
         with open(json_path, "w") as f:
             json.dump(self.to_dict(), f, indent=2)
@@ -424,8 +504,21 @@ class RunReport:
         # run.py) reach this same call, so neither needs its own emission.
         self.write_timings(output_dir)
         self.append_step_summary()
+        self.write_cli_noise(output_dir)
 
         return json_path
+
+
+def _write_noise_error(path: Path, repo: str, error: str) -> Optional[Path]:
+    """The last resort for cli_noise.json: a file that says the capture
+    failed, and why. Never raises — the sidecar must not fail a run."""
+    try:
+        path.write_text(json.dumps({"schema": "cli_noise/1", "repo": repo,
+                                    "records": [], "error": error},
+                                   indent=1, sort_keys=True) + "\n")
+        return path
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def parse_no_run_reasons(yaml_path: Path, project: str) -> dict:

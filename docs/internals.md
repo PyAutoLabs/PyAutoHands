@@ -126,7 +126,7 @@ All scripts in `autohands/` are run from within a checked-out workspace director
 ### What `--report-dir` contains
 
 Every `RunReport.write()` (so `run_python.py`, `run.py` and `generate.py`, on
-every leg that is given `--report-dir`) puts three things in that directory:
+every leg that is given `--report-dir`) puts four things in that directory:
 
 - `<project>__<dir>__<run_type>.json` — the per-run report. Read by
   PyAutoHeart's `script_timing` (which globs `*__script.json`) and, via
@@ -157,6 +157,25 @@ every leg that is given `--report-dir`) puts three things in that directory:
   nothing is appended. PyAutoHeart's reusable `smoke-tests.yml` uploads the
   report directory as `smoke-timings-<python-version>`, which is what makes the
   dataset persist beyond the job.
+- `cli_noise.json` — the **CLI-noise dataset** (schema `cli_noise/1`, the
+  shape of PyAutoHeart's M7a unit-run plugin; PyAutoHeart#380 M7b). A passing
+  script keeps the last 200 lines of its **stderr** (`build_util.stderr_tail`;
+  a failure's traceback is used for a FAIL), and `autohands/cli_noise.py`
+  parses Python warning lines (`<file>:<line>: <Category>Warning: <message>`,
+  plus the indented source line under them) and default-format `logging`
+  lines (`WARNING:<logger>:<message>`, `ERROR`, `CRITICAL`) out of it. Stdout
+  is never scanned: tutorials print on purpose. `records` holds one row per
+  distinct `{warncls, module, first line of the message}` with a `count`;
+  `module` comes from the warning's file (`site-packages` / stdlib stripped,
+  a PyAuto package directory, or `<script>` for a workspace file, with
+  `path` as evidence), `first_nodeid` is the first script that emitted it, and
+  `origin` is `first_party` for PyAuto packages and workspace scripts. The key
+  is NOT normalised here — the Heart re-keys every record on ingest from
+  `raw_example` / `warncls` / `module`. A `scripts` map keeps each script's
+  rows so later legs merge by script, like the timings. The capture can never
+  change an outcome: any failure is written into the file as `error` (with
+  empty `records` when nothing could be built), and `aggregate_results` skips
+  the file by name.
 
 ## Architecture
 
