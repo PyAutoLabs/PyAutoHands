@@ -120,8 +120,7 @@ def parse_stderr(text: Optional[str]) -> List[dict]:
     return out
 
 
-# The workspaces' ``config/logging.yaml`` (autolens_workspace and its
-# siblings) points the root logger's console handler at ``ext://sys.stdout``
+# The workspaces' ``config/logging.yaml`` (every science workspace) points the root logger's console handler at ``ext://sys.stdout``
 # with ``'%(asctime)s - %(name)s - %(levelname)s - %(message)s'``, so a smoke
 # run's real library log records land on STDOUT, not stderr. This is the one
 # stdout exception, and it is deliberately narrow: only a line that is that

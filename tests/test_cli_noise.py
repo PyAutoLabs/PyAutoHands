@@ -81,7 +81,7 @@ def test_module_and_origin(tmp_path):
     assert cli_noise.module_of("/v/lib/python3.12/site-packages/jax/_src/numpy.py", ws) \
         == "jax._src.numpy"
     assert cli_noise.module_of("/usr/lib/python3.12/warnings.py", ws) == "warnings"
-    assert cli_noise.module_of("/ci/PyAutoFit/autofit/non_linear/search.py", ws) \
+    assert cli_noise.module_of("/ci/LibRepo/autofit/non_linear/search.py", ws) \
         == "autofit.non_linear.search"
     # A workspace file is a script, even in a folder named like a package.
     assert cli_noise.module_of(str(ws / "scripts" / "autofit" / "a.py"), ws) == "<script>"
