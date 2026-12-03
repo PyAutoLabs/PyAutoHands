@@ -260,7 +260,8 @@ An indented or trailing `# ENV:` is still prose (only a column-0 match raises).
 The parser is
 `autohands/env_config.read_env_declaration(path) -> list[str] | None`.
 
-**Token table.** Each token UNSETS the managed var(s) it names:
+**Token table.** There are two kinds of token. A *releasing* token UNSETS the
+managed var(s) it names:
 
 | Token | Unsets |
 |-------|--------|
@@ -269,6 +270,35 @@ The parser is
 | `real_plots` | `PYAUTO_FAST_PLOTS` |
 | `real_search` | `PYAUTO_TEST_MODE` |
 | `real_output` | all four of the above |
+
+A *setting* token SETS its vars to fixed values in **every** profile:
+
+| Token | Sets |
+|-------|------|
+| `test_mode` | `PYAUTO_TEST_MODE=2`, `PYAUTO_SMALL_DATASETS=1`, `PYAUTO_FAST_PLOTS=1` (JAX untouched) |
+
+`test_mode` is `real_search` inverted. A script that tests something other than
+the sampler (for example the database scrape scripts in
+`autolens_workspace_test`) declares it, so it skips the sampler in smoke **and**
+release instead of being listed in a profile override. The release profile's
+test-mode-0 default for `*_workspace_test` (PyAutoHeart
+`docs/release_validation.md`) still holds for every other script; a script that
+deviates says so in its own header.
+
+The two tables are kept apart: `ENV_DECLARATION_TOKENS` (releasing) and
+`ENV_SETTING_TOKENS` (setting) in `env_config.py`. `DECLARABLE_ENV_VARS` and the
+dataset-allowlist guard (`check_dataset_allowlist._releasing_tokens`) read only
+the releasing table, so `test_mode` never counts as releasing the dataset cap.
+
+**Setting, then releasing.** Within one declaration, setting tokens apply first
+and releasing tokens second. `ENV: test_mode full_datasets` therefore runs in
+test mode at full resolution: `PYAUTO_TEST_MODE=2`, `PYAUTO_FAST_PLOTS=1`,
+`PYAUTO_SMALL_DATASETS` absent.
+
+**Contradictions raise.** A releasing token that releases a setting token's
+defining var is an error in the resolver and the validator: `test_mode` with
+`real_search` or `real_output` (both release `PYAUTO_TEST_MODE`). Releasing one
+of its other vars (`full_datasets`, `real_plots`) is allowed, as is `jax`.
 
 **Unset semantics, and why.** A token *releases* its var — it removes the var
 from the resolved env so the reader falls back to the **library default**. For
@@ -289,7 +319,7 @@ every script is empty before and after. That empty-diff is the migration's gate,
 the mechanical form of §8 steps 3–4.
 
 **Precedence (last wins):** scrub → defaults → overrides → derivation →
-**declarations**. Declarations are applied LAST, in `apply_profile`, so no
+**declarations** (setting tokens, then releasing tokens). Declarations are applied LAST, in `apply_profile`, so no
 profile pattern — however broad — can silently defeat a script's declared
 intent.
 
@@ -304,11 +334,18 @@ on-disk candidate → no declaration; the validator, which walks the real
 `scripts/` tree, is the drift catcher.
 
 **Validator additions** (`autohands/validate_env_profiles.py`): declaration
-syntax errors (unknown token, duplicate line); a round-trip check (a declared
-script's resolved env must not carry a var it unsets — else resolver bug); and
+syntax errors (unknown token, duplicate line, contradictory tokens); a
+round-trip check (a declared script's resolved env must not carry a var it
+unsets, and must carry each setting token's value unless a releasing token in
+the same declaration releases that var — else resolver bug); and
 `--strict-declarations` (default OFF, CI on post-migration) which errors on any
 override whose whole effect is an unset of only the four declarable vars with no
-`set:` clause — that override should be an in-file declaration instead.
+`set:` clause — that override should be an in-file declaration instead. Under
+the same flag, an override whose `set:` equals a setting token's values exactly,
+with no `unset:`, is a **warning** to declare that token in-file. It is a warning
+rather than an error so `autolens_workspace_test` CI stays green between the
+PyAutoHands merge and the workspace PR that removes its override; it can become
+an error later.
 
 **Triage rule (verbatim).** An env fix must be justified by the script's
 declared intent, never by making a failure disappear — at least three July 2026

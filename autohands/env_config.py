@@ -73,15 +73,29 @@ DIAGNOSTIC_ENV_DEFAULTS = {
 
 # --- In-file env declarations (docs/env_profile_redesign.md §10) --------------
 #
-# A script declares the workspace-behaviour vars it wants RELEASED (unset) via a
-# single bottom-of-file `__Env__` docstring section carrying an `ENV: <tokens>`
-# line. Each token unsets its managed var(s) AFTER the profile's
-# defaults/overrides/derivation are applied, so the var falls back to the
-# library default — which for all four vars is the "absent == off == '0'" state
-# (verified against the reader code, docs §10). This is
-# exactly the semantics of today's profile `unset:` lists, which is what makes
-# the later profile->declaration migration a provable no-op (empty resolved-env
-# diff). The token map (a token may release more than one var):
+# A script declares the workspace-behaviour vars it wants RELEASED (unset), or
+# SET, via a single bottom-of-file `__Env__` docstring section carrying an
+# `ENV: <tokens>` line. There are two token tables:
+#
+#   * RELEASING tokens (``ENV_DECLARATION_TOKENS``, below) unset their managed
+#     var(s) AFTER the profile's defaults/overrides/derivation are applied, so
+#     the var falls back to the library default — which for all four vars is the
+#     "absent == off == '0'" state (verified against the reader code, docs §10).
+#     This is exactly the semantics of a profile `unset:` list, which is what
+#     makes the profile->declaration migration a provable no-op (empty
+#     resolved-env diff).
+#   * SETTING tokens (``ENV_SETTING_TOKENS``, further down) set their var(s) to a
+#     fixed value in EVERY profile — the inverse of a releasing token. Kept in a
+#     separate table so everything that reads the releasing map (the dataset
+#     allowlist guard, ``DECLARABLE_ENV_VARS``) is unaffected.
+#
+# Within one declaration, setting tokens apply FIRST and releasing tokens SECOND,
+# so `ENV: test_mode full_datasets` runs in test mode at full resolution
+# (PYAUTO_TEST_MODE=2, PYAUTO_FAST_PLOTS=1, PYAUTO_SMALL_DATASETS absent). A
+# releasing token that releases a setting token's defining var (`test_mode` with
+# `real_search` or `real_output`) is a contradiction and raises.
+#
+# The releasing token map (a token may release more than one var):
 # NOTE `real_output` is a SUPERSET token -- it releases all four managed vars at
 # once. When auditing "which scripts still run capped / on NumPy / in test mode",
 # a script declaring `real_output` is already released on every one of them.
@@ -108,6 +122,30 @@ ENV_DECLARATION_TOKENS: Dict[str, tuple] = {
 DECLARABLE_ENV_VARS = frozenset(
     var for vars_ in ENV_DECLARATION_TOKENS.values() for var in vars_
 )
+
+# SETTING tokens: each sets its vars to the given values in EVERY profile,
+# applied before the releasing tokens of the same declaration (see the comment
+# block above). `test_mode` is the inverse of `real_search`: a script that tests
+# a code path other than the sampler (e.g. database scraping) declares it so it
+# runs with the sampler skipped in smoke AND release, instead of being listed in
+# a profile override. JAX is untouched.
+ENV_SETTING_TOKENS: Dict[str, Dict[str, str]] = {
+    "test_mode": {
+        "PYAUTO_TEST_MODE": "2",
+        "PYAUTO_SMALL_DATASETS": "1",
+        "PYAUTO_FAST_PLOTS": "1",
+    },
+}
+
+# The var(s) that DEFINE each setting token. Releasing one of these in the same
+# declaration contradicts the token (`test_mode real_search`) and raises; the
+# token's other vars may be released to refine it (`test_mode full_datasets`).
+_SETTING_TOKEN_DEFINING_VARS: Dict[str, tuple] = {
+    "test_mode": ("PYAUTO_TEST_MODE",),
+}
+
+# Every valid declaration token, releasing or setting.
+ALL_ENV_TOKENS = frozenset(ENV_DECLARATION_TOKENS) | frozenset(ENV_SETTING_TOKENS)
 
 # A declaration takes ONE on-disk form (docs/env_profile_redesign.md §10): an
 # ``__Env__`` SECTION appended INSIDE an existing docstring — at the end of the
@@ -159,13 +197,23 @@ _DUPLICATE_DECLARATION_MSG = (
 
 
 def _validate_tokens(path: Path, tokens: List[str]) -> None:
-    """Raise if any token is not a key of ``ENV_DECLARATION_TOKENS``."""
+    """Raise if any token is unknown (in neither the releasing nor the setting
+    table), or if a releasing token releases a setting token's defining var."""
     for token in tokens:
-        if token not in ENV_DECLARATION_TOKENS:
+        if token not in ALL_ENV_TOKENS:
             raise ValueError(
                 f"{path}: unknown env declaration token '{token}' "
-                f"(allowed: {', '.join(sorted(ENV_DECLARATION_TOKENS))})"
+                f"(allowed: {', '.join(sorted(ALL_ENV_TOKENS))})"
             )
+    for setting in tokens:
+        for var in _SETTING_TOKEN_DEFINING_VARS.get(setting, ()):
+            for releasing in tokens:
+                if var in ENV_DECLARATION_TOKENS.get(releasing, ()):
+                    raise ValueError(
+                        f"{path}: contradictory env declaration tokens "
+                        f"'{setting}' and '{releasing}' ('{setting}' sets {var}, "
+                        f"'{releasing}' releases it)"
+                    )
 
 
 def read_env_declaration(path) -> Optional[List[str]]:
@@ -174,7 +222,8 @@ def read_env_declaration(path) -> Optional[List[str]]:
     Scans the whole file line-by-line (scripts are small) for the single
     declaration — the bottom-of-file ``__Env__`` docstring-section form
     (docs/env_profile_redesign.md §10). Returns the list of token strings (each a
-    key of ``ENV_DECLARATION_TOKENS``); an empty ``ENV:`` line returns ``[]``.
+    key of ``ENV_DECLARATION_TOKENS`` or ``ENV_SETTING_TOKENS``); an empty
+    ``ENV:`` line returns ``[]``.
 
     The legacy ``# ENV:`` comment form was REMOVED after every repo migrated to
     the ``__Env__`` section: a ``# ENV:`` line anchored at column 0 now RAISES
@@ -185,8 +234,9 @@ def read_env_declaration(path) -> Optional[List[str]]:
     ValueError
         If the file carries a removed ``# ENV:`` comment-form line, if it carries
         more than one ``__Env__`` section, if an ``__Env__`` section has no (or
-        more than one) ``ENV:`` line, or if a token is not in
-        ``ENV_DECLARATION_TOKENS`` — loud beats silent, in both the resolver and
+        more than one) ``ENV:`` line, if a token is in neither token table, or
+        if a releasing token releases a setting token's defining var (e.g.
+        ``test_mode real_search``) — loud beats silent, in both the resolver and
         the validator (which catches and reports it as a config error).
     """
     path = Path(path)
@@ -400,8 +450,9 @@ def apply_profile(
     empty dict) — docs/env_profile_redesign.md §5. Mutates and returns ``env``.
 
     Precedence (last wins): scrub -> defaults -> overrides -> derivation ->
-    declarations. Declarations are applied LAST so no profile pattern can
-    silently defeat a script's declared intent (docs §10).
+    declarations (setting tokens, then releasing tokens). Declarations are
+    applied LAST so no profile pattern can silently defeat a script's declared
+    intent (docs §10).
     """
     for key, value in (env_config.get("defaults") or {}).items():
         env[key] = str(value)
@@ -423,14 +474,21 @@ def apply_profile(
     if env_config.get("derive_jax_markers") and is_jax_marked(file):
         env["PYAUTO_DISABLE_JAX"] = "0"
 
-    # In-file declaration (docs/env_profile_redesign.md §10), applied LAST. Each
-    # token UNSETS its managed var(s), so the var falls back to the library
-    # default (== absent == "0"/off). read_env_declaration RAISES on an unknown
-    # token or a duplicate line — loud beats silent in the resolver too.
+    # In-file declaration (docs/env_profile_redesign.md §10), applied LAST.
+    # Setting tokens first (each SETS its vars to fixed values), then releasing
+    # tokens (each UNSETS its managed var(s), so the var falls back to the
+    # library default == absent == "0"/off). So `test_mode full_datasets` gives
+    # test mode at full resolution. read_env_declaration RAISES on an unknown
+    # token, a contradictory pair or a duplicate section — loud beats silent in
+    # the resolver too.
     source = _declaration_source_path(file)
     if source is not None:
-        for token in read_env_declaration(source) or []:
-            for var in ENV_DECLARATION_TOKENS[token]:
+        tokens = read_env_declaration(source) or []
+        for token in tokens:
+            for var, value in ENV_SETTING_TOKENS.get(token, {}).items():
+                env[var] = value
+        for token in tokens:
+            for var in ENV_DECLARATION_TOKENS.get(token, ()):
                 env.pop(var, None)
 
     return env

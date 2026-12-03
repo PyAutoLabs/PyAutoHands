@@ -290,3 +290,94 @@ def test_strict_declarations_ignores_mixed_and_set_overrides(tmp_path):
     ws = _workspace(tmp_path, smoke, GOOD_RELEASE, ["guides/run.py", "imaging/run.py"])
     errors, _ = validate_workspace(ws, strict_declarations=True)
     assert not any("--strict-declarations" in e for e in errors)
+
+
+# --- Setting tokens: `test_mode` (docs/env_profile_redesign.md §10) -----------
+FULL_SMOKE = (
+    "defaults:\n"
+    '  PYAUTO_TEST_MODE: "2"\n  PYAUTO_SMALL_DATASETS: "1"\n  PYAUTO_FAST_PLOTS: "1"\n'
+    "overrides: []\n"
+)
+FULL_RELEASE = (
+    "defaults:\n"
+    '  PYAUTO_TEST_MODE: "0"\n  PYAUTO_SMALL_DATASETS: "0"\n  PYAUTO_FAST_PLOTS: "0"\n'
+    "overrides: []\n"
+)
+
+
+def test_test_mode_declaration_passes_and_round_trips(tmp_path):
+    ws = _workspace(tmp_path, FULL_SMOKE, FULL_RELEASE, ["misc/a.py", "misc/b.py"])
+    _write(ws, "misc/a.py", '"""\n__Env__\n\nENV: test_mode\n"""\ncode\n')
+    _write(ws, "misc/b.py", '"""\n__Env__\n\nENV: test_mode full_datasets\n"""\n')
+    errors, warnings = validate_workspace(ws, strict_declarations=True)
+    assert errors == [] and warnings == []
+
+
+def test_test_mode_round_trip_catches_a_resolver_that_ignores_it(tmp_path, monkeypatch):
+    # Break the resolver (drop the setting step) and confirm the round-trip
+    # check reports it rather than passing vacuously.
+    import validate_env_profiles as v
+
+    ws = _workspace(tmp_path, FULL_SMOKE, FULL_RELEASE, ["misc/a.py"])
+    _write(ws, "misc/a.py", '"""\n__Env__\n\nENV: test_mode\n"""\ncode\n')
+    real = v.apply_profile
+
+    def broken(env, file, cfg):
+        env = real(env, file, cfg)
+        env.pop("PYAUTO_TEST_MODE", None)
+        return env
+
+    monkeypatch.setattr(v, "apply_profile", broken)
+    errors, _ = validate_workspace(ws)
+    assert any("after its declaration sets them" in e for e in errors)
+
+
+def test_contradictory_test_mode_declaration_is_an_error(tmp_path):
+    ws = _workspace(tmp_path, FULL_SMOKE, FULL_RELEASE, ["misc/a.py"])
+    _write(ws, "misc/a.py", '"""\n__Env__\n\nENV: test_mode real_search\n"""\n')
+    errors, _ = validate_workspace(ws)
+    assert any("contradictory env declaration tokens" in e for e in errors)
+
+
+def _release_with_override(set_block: str, unset: str = "") -> str:
+    return (
+        FULL_RELEASE.replace("overrides: []\n", "overrides:\n")
+        + "  - pattern: 'misc/'\n"
+        + set_block
+        + unset
+    )
+
+
+def test_strict_declarations_warns_on_a_test_mode_equal_set_override(tmp_path):
+    release = _release_with_override(
+        "    set:\n"
+        '      PYAUTO_TEST_MODE: "2"\n'
+        '      PYAUTO_SMALL_DATASETS: "1"\n'
+        '      PYAUTO_FAST_PLOTS: "1"\n'
+    )
+    ws = _workspace(tmp_path, FULL_SMOKE, release, ["misc/a.py"])
+    errors, warnings = validate_workspace(ws)  # default off
+    assert errors == [] and warnings == []
+    errors, warnings = validate_workspace(ws, strict_declarations=True)
+    assert errors == []  # a warning, never an error (for now)
+    assert any("'test_mode' token" in w for w in warnings)
+
+
+def test_strict_declarations_no_warning_for_a_partial_set_override(tmp_path):
+    release = _release_with_override('    set:\n      PYAUTO_TEST_MODE: "2"\n')
+    ws = _workspace(tmp_path, FULL_SMOKE, release, ["misc/a.py"])
+    errors, warnings = validate_workspace(ws, strict_declarations=True)
+    assert errors == [] and warnings == []
+
+
+def test_strict_declarations_no_warning_when_the_override_also_unsets(tmp_path):
+    release = _release_with_override(
+        "    set:\n"
+        '      PYAUTO_TEST_MODE: "2"\n'
+        '      PYAUTO_SMALL_DATASETS: "1"\n'
+        '      PYAUTO_FAST_PLOTS: "1"\n',
+        "    unset: [PYAUTO_DISABLE_JAX]\n",
+    )
+    ws = _workspace(tmp_path, FULL_SMOKE, release, ["misc/a.py"])
+    _, warnings = validate_workspace(ws, strict_declarations=True)
+    assert not any("'test_mode' token" in w for w in warnings)
