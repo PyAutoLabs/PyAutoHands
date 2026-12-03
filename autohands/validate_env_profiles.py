@@ -16,14 +16,21 @@ Error tier (exit 1) — always on:
     a stale entry, the silent-over-match failure mode's cousin
   - declaration syntax: an unknown token or a duplicate ``__Env__`` section in any
     script (docs/env_profile_redesign.md §10)
+  - declaration contradiction: a setting token with a releasing token that
+    releases its defining var (``test_mode real_search``)
   - resolver round-trip: a declared script whose fully resolved env still
-    carries a var its declaration unsets — a resolver bug, not a config error
+    carries a var its declaration unsets, or does not carry a setting token's
+    value (unless a releasing token in the same declaration releases that var)
+    — a resolver bug, not a config error
 
 Warning tier (exit 0; flips to error at migration steps 4-5 via flags):
 
   - ``--strict-declarations``: any profile override whose entire effect is an
     unset of only the four declarable vars (no ``set:``) — expressible as an
-    in-file declaration instead (default off; CI flips it on post-migration)
+    in-file declaration instead (default off; CI flips it on post-migration).
+    Also a WARNING (not an error) for an override whose ``set:`` equals a
+    setting token's values exactly, with no ``unset:`` — declare that token
+    in-file instead
   - ``--strict-derivation``: any ``PYAUTO_DISABLE_JAX`` override in a release
     profile (dies when the derivation rule replaces enumeration)
   - ``--strict-markers``: a JAX-marked script (``jax_*``/``*_jax``/``*_jit``
@@ -48,6 +55,7 @@ import yaml
 from env_config import (  # noqa: F401
     DECLARABLE_ENV_VARS,
     ENV_DECLARATION_TOKENS,
+    ENV_SETTING_TOKENS,
     LEGACY_PROFILE_NAMES,
     PROFILE_NAMES,
     _pattern_matches,
@@ -171,6 +179,21 @@ def check_profile(
                     "declare this in-file via an '__Env__' docstring section instead "
                     "(--strict-declarations)"
                 )
+            # An override that SETS exactly a setting token's values (no unset:)
+            # is expressible as that token in-file. A WARNING, not an error: an
+            # error would fail autolens_workspace_test CI in the window between
+            # the PyAutoHands merge and the workspace PR that removes its
+            # `misc/database/scrape/` override. Promote to an error later.
+            set_map = {k: str(v) for k, v in (ov.get("set") or {}).items()}
+            if set_map and not unset_list:
+                for token, token_vars in ENV_SETTING_TOKENS.items():
+                    if set_map == token_vars:
+                        warnings.append(
+                            f"{name}: overrides[{i}] pattern '{ov['pattern']}' "
+                            f"sets exactly the '{token}' token's values — declare "
+                            f"'ENV: {token}' in-file via an '__Env__' docstring "
+                            "section instead (--strict-declarations)"
+                        )
 
     if "release" in name:
         for script in scripts:
@@ -198,9 +221,11 @@ def check_profile(
                 (errors if strict_markers else warnings).append(msg)
 
     # Round-trip: a declared script's fully resolved env must NOT contain any
-    # var its declaration unsets — declarations apply last, so a leaked var is a
-    # resolver bug, not a config error (docs §10). Syntax errors are reported by
-    # check_declarations; skip them here.
+    # var its declaration unsets, and must carry each setting token's value for
+    # every var no releasing token in the same declaration releases —
+    # declarations apply last (setting, then releasing), so a mismatch is a
+    # resolver bug, not a config error (docs §10). Syntax errors are reported
+    # by check_declarations; skip them here.
     for script in scripts:
         try:
             tokens = read_env_declaration(script)
@@ -210,13 +235,26 @@ def check_profile(
             continue
         env = resolve_clean(script, cfg)
         unset_vars = {
-            var for token in tokens for var in ENV_DECLARATION_TOKENS[token]
+            var
+            for token in tokens
+            for var in ENV_DECLARATION_TOKENS.get(token, ())
         }
         leaked = sorted(var for var in unset_vars if var in env)
         if leaked:
             errors.append(
                 f"{name}: declared script {script} still resolves {leaked} "
                 "after its declaration unsets them — resolver bug"
+            )
+        wrong = sorted(
+            f"{var}={env.get(var)!r} (want {value!r})"
+            for token in tokens
+            for var, value in ENV_SETTING_TOKENS.get(token, {}).items()
+            if var not in unset_vars and env.get(var) != value
+        )
+        if wrong:
+            errors.append(
+                f"{name}: declared script {script} resolves {wrong} after its "
+                "declaration sets them — resolver bug"
             )
     return errors, warnings
 

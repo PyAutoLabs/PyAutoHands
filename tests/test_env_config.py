@@ -611,3 +611,98 @@ def test_profile_can_still_override_hang_diagnostics(monkeypatch, var):
     monkeypatch.delenv(var, raising=False)
     env = build_env_for_script(Path("scripts/x.py"), {"defaults": {var: ""}})
     assert env[var] == ""
+
+
+# --- Setting tokens: `test_mode` (docs/env_profile_redesign.md §10) -----------
+from env_config import ENV_SETTING_TOKENS  # noqa: E402
+
+SMOKE_LIKE = {
+    "defaults": {
+        "PYAUTO_TEST_MODE": "2",
+        "PYAUTO_SMALL_DATASETS": "1",
+        "PYAUTO_FAST_PLOTS": "1",
+        "PYAUTO_DISABLE_JAX": "1",
+    }
+}
+RELEASE_LIKE = {
+    "defaults": {
+        "PYAUTO_TEST_MODE": "0",
+        "PYAUTO_SMALL_DATASETS": "0",
+        "PYAUTO_FAST_PLOTS": "0",
+        "PYAUTO_DISABLE_JAX": "1",
+    }
+}
+TEST_MODE_VALUES = {
+    "PYAUTO_TEST_MODE": "2",
+    "PYAUTO_SMALL_DATASETS": "1",
+    "PYAUTO_FAST_PLOTS": "1",
+}
+
+
+def _declared(tmp_path, tokens):
+    return _write_script(
+        tmp_path, "misc/x.py", f'"""\n__Env__\n\nENV: {tokens}\n"""\ncode\n'
+    )
+
+
+def test_test_mode_token_values():
+    assert ENV_SETTING_TOKENS["test_mode"] == TEST_MODE_VALUES
+    # A setting token is not a releasing token.
+    assert "test_mode" not in ENV_DECLARATION_TOKENS
+
+
+@pytest.mark.parametrize("cfg", [SMOKE_LIKE, RELEASE_LIKE], ids=["smoke", "release"])
+def test_test_mode_sets_values_in_every_profile(tmp_path, cfg):
+    p = _declared(tmp_path, "test_mode")
+    env = apply_profile({}, p, cfg)
+    for var, value in TEST_MODE_VALUES.items():
+        assert env[var] == value
+    assert env["PYAUTO_DISABLE_JAX"] == "1"  # JAX untouched
+
+
+def test_test_mode_beats_a_profile_override(tmp_path):
+    # Declarations apply last: a release override setting TEST_MODE=0 loses.
+    p = _declared(tmp_path, "test_mode")
+    cfg = {
+        "defaults": dict(RELEASE_LIKE["defaults"]),
+        "overrides": [{"pattern": "misc/", "set": {"PYAUTO_TEST_MODE": "0"}}],
+    }
+    assert apply_profile({}, p, cfg)["PYAUTO_TEST_MODE"] == "2"
+
+
+@pytest.mark.parametrize("cfg", [SMOKE_LIKE, RELEASE_LIKE], ids=["smoke", "release"])
+@pytest.mark.parametrize(
+    "tokens", ["test_mode full_datasets", "full_datasets test_mode"]
+)
+def test_test_mode_then_full_datasets_releases_small_datasets(tmp_path, cfg, tokens):
+    # Setting tokens apply first, releasing second — regardless of token order.
+    p = _declared(tmp_path, tokens)
+    env = apply_profile({}, p, cfg)
+    assert env["PYAUTO_TEST_MODE"] == "2"
+    assert env["PYAUTO_FAST_PLOTS"] == "1"
+    assert "PYAUTO_SMALL_DATASETS" not in env
+
+
+def test_test_mode_with_jax_and_real_plots_is_allowed(tmp_path):
+    p = _declared(tmp_path, "test_mode jax real_plots")
+    env = apply_profile({}, p, RELEASE_LIKE)
+    assert env["PYAUTO_TEST_MODE"] == "2"
+    assert env["PYAUTO_SMALL_DATASETS"] == "1"
+    assert "PYAUTO_FAST_PLOTS" not in env
+    assert "PYAUTO_DISABLE_JAX" not in env
+
+
+@pytest.mark.parametrize("releasing", ["real_search", "real_output"])
+def test_test_mode_with_a_test_mode_releasing_token_raises(tmp_path, releasing):
+    p = _declared(tmp_path, f"test_mode {releasing}")
+    with pytest.raises(ValueError, match="contradictory env declaration tokens"):
+        read_env_declaration(p)
+    with pytest.raises(ValueError, match="contradictory env declaration tokens"):
+        apply_profile({}, p, SMOKE_LIKE)
+
+
+def test_unknown_token_still_raises_and_lists_test_mode(tmp_path):
+    p = _declared(tmp_path, "test_mode bogus")
+    with pytest.raises(ValueError, match="unknown env declaration token 'bogus'") as e:
+        read_env_declaration(p)
+    assert "test_mode" in str(e.value) and "real_search" in str(e.value)

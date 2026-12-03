@@ -127,6 +127,15 @@ def test_releasing_tokens_derived_from_the_token_map_not_hardcoded():
     }
 
 
+def test_test_mode_setting_token_is_not_a_releasing_token():
+    """`test_mode` SETS PYAUTO_SMALL_DATASETS=1, so it must never count as
+    releasing the dataset cap (it lives in its own setting-token table)."""
+    from autohands.env_config import ENV_SETTING_TOKENS
+
+    assert "test_mode" in ENV_SETTING_TOKENS
+    assert "test_mode" not in _releasing_tokens()
+
+
 # --- the containment predicate (end-to-end) ---------------------------------
 
 
