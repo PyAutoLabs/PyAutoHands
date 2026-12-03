@@ -181,9 +181,9 @@ def check_profile(
                 )
             # An override that SETS exactly a setting token's values (no unset:)
             # is expressible as that token in-file. A WARNING, not an error: an
-            # error would fail autolens_workspace_test CI in the window between
-            # the PyAutoHands merge and the workspace PR that removes its
-            # `misc/database/scrape/` override. Promote to an error later.
+            # error would fail a workspace's CI in the window between this
+            # change merging and the workspace PR that removes its matching
+            # override. Promote to an error once no workspace carries one.
             set_map = {k: str(v) for k, v in (ov.get("set") or {}).items()}
             if set_map and not unset_list:
                 for token, token_vars in ENV_SETTING_TOKENS.items():
