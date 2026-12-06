@@ -450,3 +450,16 @@ def test_colab_bump_opens_or_updates_one_pr_into_main_without_failing_the_releas
     assert "gh pr create" in run and "--base main" in run
     assert "::warning::" in run
     assert "set -e" not in run.replace("set -uo pipefail", "")
+
+
+def test_colab_bump_pr_step_closes_superseded_bump_prs_and_never_merges():
+    # Ruling R4 (shift-reliability phase 4): the step that opens this release's
+    # bump PR closes the library's earlier bot bump PRs, best-effort, never merging.
+    job = jobs()["bump_library_colab_urls"]
+    (pr,) = [s for s in job["steps"] if s.get("name", "").startswith("Open or update the Colab-bump PR")]
+    run = pr["run"]
+    assert "autohands/supersede_colab_bump_prs.py" in run
+    assert '--new "$NUMBER"' in run and '--bot-login' in run
+    assert run.index("gh pr create") < run.index("supersede_colab_bump_prs.py")
+    assert "|| echo \"::warning::" in run
+    assert "gh pr merge" not in "\n".join(s.get("run", "") for s in job["steps"])

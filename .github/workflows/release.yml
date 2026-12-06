@@ -1365,6 +1365,14 @@ jobs:
           echo "Opened $URL"
         fi
         echo "Merge to main by PR: $URL" >> "$GITHUB_STEP_SUMMARY"
+        # Ruling R4 (shift-reliability phase 4): this PR supersedes the
+        # library's earlier release-bot Colab-bump PRs. Close each with a
+        # "Superseded by #N" comment; never merge them, touch no other PR.
+        # Best-effort like the rest of this step.
+        NUMBER="${URL##*/}"
+        python3 "$GITHUB_WORKSPACE/PyAutoHands/autohands/supersede_colab_bump_prs.py" \
+          --repo "$REPO" --new "$NUMBER" --bot-login "app/pyautolabs-bot" \
+          || echo "::warning::Superseded Colab-bump PRs in $REPO not closed — close them by hand (never merge)."
 
   # ---------------------------------------------------------------------------
   # Wait for the released stack to be installable from production PyPI.

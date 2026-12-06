@@ -119,6 +119,7 @@ INTERNAL_MODULES=(
   cli_noise             # smoke-run CLI-noise parser + cli_noise.json writer (M7b)
   generate_autofit      # generate.py's autofit-specific branch
   rehearsed_commits     # release.yml helper: pins/resolves the rehearsed library commits (#337)
+  supersede_colab_bump_prs  # release.yml helper: closes superseded Colab-bump PRs, never merges (R4)
 )
 
 # _python_in_autohands <script> [args...]
