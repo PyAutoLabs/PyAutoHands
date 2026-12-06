@@ -10,8 +10,9 @@ Human ruling R4, 2026-12-06: "Close superseded". When a release opens or
 updates its own bump PR, it closes that repo's earlier open bump PRs, each with
 a "Superseded by #N" comment. It never merges them, and it touches no other PR:
 only a PR whose author is the release bot, whose head is ``release/<version>``,
-whose base is ``main`` and whose title is the bump title, and whose number is
-lower than the new PR's. A human-authored PR with the same title is left alone.
+whose base is ``main`` and whose title is the bump title, and whose release version is
+older than the new PR's (version, not PR number: a re-run of an old release
+must not close a newer release's PR). A human-authored PR with the same title is left alone.
 
 The selection is pure and offline-testable; the ``gh`` calls go through an
 injectable runner. The bot login comes from the caller (``--bot-login``):
@@ -50,13 +51,31 @@ def is_colab_bump_pr(pr: dict, bot_login: str) -> bool:
     )
 
 
-def select_superseded(prs: Iterable[dict], new_number: int, bot_login: str) -> list:
-    """Numbers of the open bump PRs the new bump PR supersedes, oldest first."""
-    return sorted(
-        int(pr["number"])
-        for pr in prs
-        if is_colab_bump_pr(pr, bot_login) and int(pr["number"]) < int(new_number)
-    )
+def version_key(version: str):
+    """``2026.12.3.1`` -> ``(2026, 12, 3, 1)``; ``None`` when not all-numeric."""
+    parts = str(version).split(".")
+    return tuple(int(p) for p in parts) if all(p.isdigit() for p in parts) else None
+
+
+def select_superseded(prs: Iterable[dict], new_number: int, new_version: str, bot_login: str) -> list:
+    """Numbers of the open bump PRs the new bump PR supersedes, oldest first.
+
+    Superseded means an older *release version* (from the ``release/<version>``
+    head), not a lower PR number: re-running an old release's bump job after a
+    newer release must not close the newer release's PR. A head whose version
+    does not parse is left alone.
+    """
+    new_key = version_key(new_version)
+    if new_key is None:
+        return []
+    picked = []
+    for pr in prs:
+        if not is_colab_bump_pr(pr, bot_login) or int(pr["number"]) == int(new_number):
+            continue
+        key = version_key(str(pr["headRefName"])[len(HEAD_PREFIX):])
+        if key is not None and key < new_key:
+            picked.append(int(pr["number"]))
+    return sorted(picked)
 
 
 def _run(cmd: list) -> subprocess.CompletedProcess:
@@ -79,11 +98,12 @@ def comment_for(new_number: int) -> str:
     )
 
 
-def close_superseded(repo: str, new_number: int, bot_login: str, run: Runner = None) -> list:
+def close_superseded(repo: str, new_number: int, new_version: str, bot_login: str,
+                     run: Runner = None) -> list:
     """Close each superseded bump PR with a comment; never merge. Returns the numbers."""
     run = run or _run
     closed = []
-    for number in select_superseded(list_open_prs(repo, run), new_number, bot_login):
+    for number in select_superseded(list_open_prs(repo, run), new_number, new_version, bot_login):
         run([
             "gh", "pr", "close", str(number), "--repo", repo,
             "--comment", comment_for(new_number),
@@ -96,10 +116,11 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--repo", required=True, help="owner/name of the library")
     p.add_argument("--new", type=int, required=True, help="number of this release's bump PR")
+    p.add_argument("--version", required=True, help="this release's version (its release/<version> head)")
     p.add_argument("--bot-login", required=True,
                    help="gh author login of the release bot, e.g. app/<slug>")
     args = p.parse_args(argv)
-    closed = close_superseded(args.repo, args.new, args.bot_login)
+    closed = close_superseded(args.repo, args.new, args.version, args.bot_login)
     if closed:
         print(f"Closed superseded Colab-bump PRs in {args.repo}: "
               + ", ".join(f"#{n}" for n in closed))

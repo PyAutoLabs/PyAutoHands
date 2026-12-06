@@ -459,7 +459,7 @@ def test_colab_bump_pr_step_closes_superseded_bump_prs_and_never_merges():
     (pr,) = [s for s in job["steps"] if s.get("name", "").startswith("Open or update the Colab-bump PR")]
     run = pr["run"]
     assert "autohands/supersede_colab_bump_prs.py" in run
-    assert '--new "$NUMBER"' in run and '--bot-login' in run
+    assert '--new "$NUMBER" --version "$VERSION"' in run and '--bot-login' in run
     assert run.index("gh pr create") < run.index("supersede_colab_bump_prs.py")
     assert "|| echo \"::warning::" in run
     assert "gh pr merge" not in "\n".join(s.get("run", "") for s in job["steps"])

@@ -1371,7 +1371,7 @@ jobs:
         # Best-effort like the rest of this step.
         NUMBER="${URL##*/}"
         python3 "$GITHUB_WORKSPACE/PyAutoHands/autohands/supersede_colab_bump_prs.py" \
-          --repo "$REPO" --new "$NUMBER" --bot-login "app/pyautolabs-bot" \
+          --repo "$REPO" --new "$NUMBER" --version "$VERSION" --bot-login "app/pyautolabs-bot" \
           || echo "::warning::Superseded Colab-bump PRs in $REPO not closed — close them by hand (never merge)."
 
   # ---------------------------------------------------------------------------
