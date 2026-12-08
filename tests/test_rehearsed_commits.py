@@ -4,7 +4,8 @@ On 2026-11-09 the rehearsal built one library at ``e2b05f004``; the release leg
 re-checked-out ``main`` 100 minutes later and published ``6ae33d433``, four
 commits the rehearsal never saw, and two downstream ``main`` branches went red
 a minute later. Human ruling 2026-11-12: release exactly the rehearsed commits even if
-``main`` moved; the library Colab bump moves off ``main``.
+``main`` moved; the library Colab bump moves off ``main`` (and since
+#350 there is no library bump at all).
 
 Two halves are held here:
 
@@ -12,8 +13,9 @@ Two halves are held here:
   the post-checkout safeguard, exercised against real local git repos in which
   ``main`` moves ahead after the rehearsal;
 - ``release.yml``'s shape — no library checkout reads ``main``; every one reads
-  ``resolve_commits``; the rehearsal records what it built; the library Colab
-  bump never pushes ``main``.
+  ``resolve_commits``; the rehearsal records what it built; no job bumps a
+  library's Colab links; each workspace's ``latest-release`` branch moves to
+  its release tag, fast-forward only.
 """
 
 import json
@@ -411,15 +413,13 @@ def test_rehearsal_records_the_commits_it_built():
     assert "json.tool" in step["run"]
 
 
-def test_library_colab_bump_never_pushes_main():
-    job = jobs()["bump_library_colab_urls"]
-    assert "resolve_commits" in needs(job)
-    checkout = [s for s in job["steps"] if s.get("name", "").startswith("Checkout library")][0]
-    assert RESOLVED_REF in checkout["with"]["ref"]
-    run = "\n".join(s.get("run", "") for s in job["steps"])
-    assert "git push origin main" not in run
-    assert 'git push origin "HEAD:refs/heads/$BRANCH"' in run
-    assert 'BRANCH="release/$VERSION"' in run
+def test_no_library_colab_bump_job_remains():
+    # PyAutoHands#350: library Colab links follow each workspace's
+    # `latest-release` branch, so no job edits, pushes or PRs a library.
+    assert "bump_library_colab_urls" not in jobs()
+    text = RELEASE_WORKFLOW.read_text()
+    assert "supersede_colab_bump_prs" not in text
+    assert "Colab URL bump" not in text
 
 
 def test_every_rehearsal_and_release_leg_proves_its_commit_is_on_main():
@@ -436,30 +436,30 @@ def test_every_rehearsal_and_release_leg_proves_its_commit_is_on_main():
     assert library_checkout(rel)["with"]["fetch-depth"] == 0
 
 
-def test_colab_bump_opens_or_updates_one_pr_into_main_without_failing_the_release():
-    job = jobs()["bump_library_colab_urls"]
-    (mint,) = [s for s in job["steps"] if s.get("id") == "app_token"]
-    assert mint["with"]["permission-pull-requests"] == "write"
-    (pr,) = [s for s in job["steps"] if s.get("name", "").startswith("Open or update the Colab-bump PR")]
-    assert pr["env"]["GH_TOKEN"] == "${{ steps.app_token.outputs.token }}"
-    assert "steps.bump.outputs.pushed == 'true'" in pr["if"]
-    run = pr["run"]
-    assert 'TITLE="release $VERSION: Colab URL bump"' in run
-    assert "gh pr list" in run and "--head \"$BRANCH\"" in run
-    assert "gh pr edit" in run
-    assert "gh pr create" in run and "--base main" in run
-    assert "::warning::" in run
-    assert "set -e" not in run.replace("set -uo pipefail", "")
+def latest_release_step():
+    job = jobs()["release_workspaces"]
+    steps = [s for s in job["steps"] if "refs/heads/latest-release" in s.get("run", "")]
+    assert len(steps) == 1
+    return job, steps[0]
 
 
-def test_colab_bump_pr_step_closes_superseded_bump_prs_and_never_merges():
-    # Ruling R4 (shift-reliability phase 4): the step that opens this release's
-    # bump PR closes the library's earlier bot bump PRs, best-effort, never merging.
-    job = jobs()["bump_library_colab_urls"]
-    (pr,) = [s for s in job["steps"] if s.get("name", "").startswith("Open or update the Colab-bump PR")]
-    run = pr["run"]
-    assert "autohands/supersede_colab_bump_prs.py" in run
-    assert '--new "$NUMBER" --version "$VERSION"' in run and '--bot-login' in run
-    assert run.index("gh pr create") < run.index("supersede_colab_bump_prs.py")
-    assert "|| echo \"::warning::" in run
-    assert "gh pr merge" not in "\n".join(s.get("run", "") for s in job["steps"])
+def test_workspace_release_moves_latest_release_branch_to_the_tag():
+    job, step = latest_release_step()
+    assert step["name"] == "Move latest-release branch to the release tag"
+    assert step["if"] == "${{ matrix.workspace.bump_colab_urls == true }}"
+    assert step["env"]["GH_TOKEN"] == "${{ steps.app_token.outputs.token }}"
+    run = step["run"]
+    assert "set -euo pipefail" in run
+    assert "cd workspace" in run
+    assert 'git push origin "refs/tags/$VERSION^{commit}:refs/heads/latest-release"' in run
+    # It runs after the tag reaches origin (the tag step fails on a mismatch).
+    names = [s.get("name", "") for s in job["steps"]]
+    assert names.index("Tag and push to main") < names.index(step["name"])
+
+
+def test_latest_release_push_is_fast_forward_only():
+    _, step = latest_release_step()
+    run = step["run"]
+    assert "+refs" not in run
+    assert "--force" not in run
+    assert " -f " not in run
