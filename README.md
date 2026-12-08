@@ -42,7 +42,8 @@ AI assistant prompt (`Use the release skill.` with optional `rehearse` or
    the `YYYY.M.D.minor` git tag on every library, and releases to PyPI.
 4. **The workspaces follow.** Notebooks are regenerated from the workspace
    scripts, Colab URLs bumped to the new tag, and every workspace repo is
-   tagged to match.
+   tagged to match. Each Colab-linked workspace's `latest-release` branch
+   then moves to that tag; library docs link Colab through it.
 5. **The record is published.** Release notes land on the libraries' GitHub
    Releases, Slack is told, and the [release board](https://pyautolabs.github.io/PyAutoHands/)
    refreshes — a past-tense record of execution, never a verdict.

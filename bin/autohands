@@ -119,7 +119,6 @@ INTERNAL_MODULES=(
   cli_noise             # smoke-run CLI-noise parser + cli_noise.json writer (M7b)
   generate_autofit      # generate.py's autofit-specific branch
   rehearsed_commits     # release.yml helper: pins/resolves the rehearsed library commits (#337)
-  supersede_colab_bump_prs  # release.yml helper: closes superseded Colab-bump PRs, never merges (R4)
 )
 
 # _python_in_autohands <script> [args...]
@@ -210,8 +209,9 @@ to use <new-tag>, in-place across *.rst, *.md, *.ipynb, *.py under cwd.
 autolens_workspace, autocti_workspace, HowToGalaxy, HowToLens, HowToFit.
 <new-tag> must look like YYYY.M.D.B. Idempotent.
 
-Called by the release.yml `release_workspaces` and `bump_library_colab_urls`
-jobs so README/docs Colab links always pin to the just-released tag.
+Called by the release.yml `release_workspaces` job so a workspace's README/docs
+Colab links pin to the just-released tag. Library links follow each
+workspace's `latest-release` branch instead and are never bumped.
 EOF
 }
 cmd_bump_colab_urls() {

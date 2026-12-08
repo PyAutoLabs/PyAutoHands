@@ -121,7 +121,7 @@ All scripts in `autohands/` are run from within a checked-out workspace director
 - **`script_matrix.py <project1> [project2 ...]`** — Outputs a JSON matrix of `{name, directory}` pairs for GitHub Actions matrix strategy
 - **`tag_and_merge.sh --version <version>`** — Commits pending changes and tags library repos (PyAutoNerves, PyAutoFit, PyAutoArray, PyAutoGalaxy, PyAutoLens) for release
 - **`url_check`** — URL hygiene moved to PyAutoHeart (Heart owns all health checking). `autohands url_check` is now a thin shim to `pyauto-heart url_check`; the ecosystem-wide sweep runs from PyAutoHeart's central `url-check.yml` workflow (replacing the old per-repo `url_check.yml` workflows). The runnable scripts live at `PyAutoHeart/heart/checks/url_check*.{sh,py}`.
-- **`bump_colab_urls.sh <new-tag>`** — Rewrites every `colab.research.google.com/github/PyAutoLabs/<repo>/blob/<old-tag>/...` URL in cwd to use `<new-tag>`, where `<repo>` is one of `autofit_workspace`, `autogalaxy_workspace`, `autolens_workspace`, `HowToFit`, `HowToGalaxy`, `HowToLens`. Called by the `release_workspaces` and `bump_library_colab_urls` jobs in `release.yml` so README/docs Colab links pin to the just-released tag (workspaces on their `main` + tag; libraries on a `release/<version>` branch, never `main` — #337). Idempotent; skips URLs not in canonical PyAutoLabs/date-tagged form.
+- **`bump_colab_urls.sh <new-tag>`** — Rewrites every `colab.research.google.com/github/PyAutoLabs/<repo>/blob/<old-tag>/...` URL in cwd to use `<new-tag>`, where `<repo>` is one of `autofit_workspace`, `autogalaxy_workspace`, `autolens_workspace`, `HowToFit`, `HowToGalaxy`, `HowToLens`. Called by the `release_workspaces` job in `release.yml` so a workspace's own README/docs Colab links pin to the just-released tag (committed on its `main`, then tagged). Libraries are not bumped: their Colab links point at each workspace's `latest-release` branch (#350). Idempotent; skips URLs not in canonical PyAutoLabs/date-tagged form, so `latest-release` links are left alone.
 
 ### What `--report-dir` contains
 
@@ -324,11 +324,16 @@ installation. Four pieces, spread over three organs plus PyAutoNerves:
    PyAutoNerves registry; an unknown project fails generation loudly. Coverage
    is therefore guaranteed by construction — every generated notebook is
    Colab-ready, with no per-script maintenance.
-3. **Release maintenance** — `bump_colab_urls.sh` (above) re-pins every
-   canonical Colab URL in READMEs/docs/notebooks to the just-released tag,
-   from the `release_workspaces` and `bump_library_colab_urls` jobs. Only
-   date-tagged `PyAutoLabs/<repo>` URLs are bumped — unpinned or wrong-owner
-   URLs are invisible to it, which is why Heart forbids them (next item).
+3. **Release maintenance** — in each workspace, `bump_colab_urls.sh` (above)
+   re-pins every canonical Colab URL in READMEs/docs/notebooks to the
+   just-released tag, from the `release_workspaces` job. Only date-tagged
+   `PyAutoLabs/<repo>` URLs are bumped — unpinned or wrong-owner URLs are
+   invisible to it, which is why Heart forbids them (next item). Library
+   docs link `.../blob/latest-release/...` instead (#350). After tagging,
+   `release_workspaces` pushes the tag's commit to the workspace's
+   `latest-release` branch, fast-forward only. The branch follows releases,
+   not `main`, so Colab never shows notebooks ahead of PyPI, and no library
+   needs a Colab edit or PR per release.
 4. **Monitoring** — PyAutoHeart's central `url-check.yml` (weekly): the
    offline guard (`heart/checks/url_check.sh`) forbids Colab URL forms that
    rot (Binder, `Jammy2211` owner, `/blob/release/`, unpinned `/blob/main/`,
@@ -393,10 +398,11 @@ The workflow (`release.yml`) is manually dispatched with inputs:
     commits ship and later merges wait for the next release. Each library leg logs the
     rehearsed commit, the commit checked out and how far `main` is ahead, and after tagging
     confirms the tag on origin peels to the rehearsed commit (`identical`).
-  - The library Colab URL bump (`bump_library_colab_urls`) is committed on top of the released
-    commit and pushed as `release/<version>` — never to `main` — so the tag stays the rehearsed
-    commit and the release never moves a library `main`. `main` takes it by PR. Workspace
-    notebooks and Colab bumps (`release_workspaces`) are unchanged.
+  - The release never commits to a library. Library Colab links point at each workspace's
+    `latest-release` branch, which `release_workspaces` moves to the workspace tag (#350).
+    This replaced the per-release `release/<version>` bump branch and its PR, and the job
+    that closed superseded bump PRs (ruling R4). Workspace notebooks and Colab bumps
+    (`release_workspaces`) are unchanged.
   - Every leg, rehearsal and live, also refuses a commit that is not on `main`
     (`git merge-base --is-ancestor HEAD origin/main`), so a `commit_shas` input naming a PR
     head or side-branch commit never becomes a rehearsal record and is never released.

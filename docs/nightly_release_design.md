@@ -125,13 +125,34 @@ skipped), that is not a pipeline self-commit.**
 - **Self-commit exclusion** — a release must never count as the next night's
   activity. Post-#118/#120 the pipeline no longer stamps versions into
   library repos, so self-commits are only: workspace notebook regeneration,
-  Colab URL bumps, and the assistant API-baseline commit. All are authored by
+  workspace Colab URL bumps, and the assistant API-baseline commit. Libraries
+  get no Colab bump commit (see "Library Colab links" below). All are authored by
   the pipeline identity and messaged `Release <version>: …`. Exclusion rule:
   **commit message matches `^Release [0-9]{4}\.` OR committer is the pipeline
   bot identity** (`GitHub Actions bot` / `richard@rghsoftware.co.uk` as
   configured in `release.yml`). Both conditions are pipeline-controlled, so
   drift is a phase-2 unit-testable contract, not a hope.
 - Empty result across all 11 repos → skip, loudly.
+
+### Library Colab links (PyAutoHands#350)
+
+Library docs link workspace notebooks on Colab at
+`.../<workspace>/blob/latest-release/...`. `latest-release` is a branch in
+each Colab-linked workspace. In a live release, `release_workspaces` pushes
+the new tag's commit to it, after the tag reaches origin. The push is plain,
+not forced: it only fast-forwards and fails loudly if the branch has
+diverged. A re-run is a no-op. Rehearsals skip the job, so they never move
+the branch.
+
+The branch follows releases, not `main`, so Colab never shows notebooks that
+run ahead of PyPI. It is named `latest-release`, not `release`, because git
+cannot hold a `release` branch next to `release/<version>` refs.
+
+This replaces the old design, where each release pushed a
+`release/<version>` branch to every library and opened a "Colab URL bump" PR.
+Nobody merged those PRs, so they piled up. Ruling R4 (shift-reliability
+phase 4) had the release close superseded bump PRs and never merge them. With
+no bump PR there is nothing to close, so R4 is superseded.
 
 ## 5. Heart GREEN in CI (the honest part of the gate)
 
