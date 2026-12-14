@@ -1298,6 +1298,61 @@ jobs:
           done
 
   # ---------------------------------------------------------------------------
+  # Re-render the visualization galleries on the released stack.
+  #
+  # Each `<lib>_visualization` repo's render.yml listens for a library-release
+  # `repository_dispatch` and renders `<lib>==client_payload.version` from PyPI.
+  # Nothing sent those events before, so the galleries never re-rendered on a
+  # release (PyAutoHands#353). This job sends them once the stack is on PyPI.
+  #
+  # The event names must match `dispatch_event` in PyAutoEyes `registry.yaml`
+  # and the `types:` in each render.yml. A missing App credential fails the mint
+  # step loudly (never a silent skip); a failed dispatch only warns, because the
+  # release has already shipped and a gallery can be re-rendered by hand.
+  # ---------------------------------------------------------------------------
+  dispatch_visualization_renders:
+    needs:
+      - resolve_mode
+      - version_number
+      - wait_for_released_stack
+    if: "${{ needs.resolve_mode.outputs.rehearsal != 'true' }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint App token (dispatch the visualization repos)
+        id: app_token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: PyAutoLabs
+          repositories: autolens_visualization,autogalaxy_visualization,autofit_visualization,autocti_visualization
+          permission-contents: write
+      - name: Send each visualization repo its release event
+        # Step-level only: a failed dispatch must never turn a shipped release
+        # red, but the mint step above stays fatal so a missing credential shows.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          VERSION: ${{ needs.version_number.outputs.version_number }}
+        run: |
+          PAIRS=(
+            "autolens_visualization pyautolens-release"
+            "autogalaxy_visualization pyautogalaxy-release"
+            "autofit_visualization pyautofit-release"
+            "autocti_visualization pyautocti-release"
+          )
+          for PAIR in "${PAIRS[@]}"; do
+            read -r REPO EVENT <<< "$PAIR"
+            if gh api "repos/PyAutoLabs/$REPO/dispatches" \
+                -f event_type="$EVENT" \
+                -f "client_payload[version]=$VERSION"; then
+              echo "sent $EVENT ($VERSION) to $REPO"
+            else
+              echo "::warning::could not dispatch $EVENT to $REPO (non-fatal)"
+            fi
+          done
+
+  # ---------------------------------------------------------------------------
   # Wiki-currency check (autolens_assistant).
   #
   # PyAutoHands only orchestrates and reports here — it calls into the assistant's
