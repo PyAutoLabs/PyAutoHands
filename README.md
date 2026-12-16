@@ -27,7 +27,7 @@ AI assistant prompt (`Use the release skill.` with optional `rehearse` or
 <!-- The line below is auto-updated by .github/workflows/release_board.yml (everything -->
 <!-- between the hands:begin/hands:end markers is replaced with the rendered strip). -->
 <!-- hands:begin -->
-📦 **2026.12.15.1** · shipped 2026-12-15 (1d ago) · last train run ✓ [2026-12-15](https://github.com/PyAutoLabs/PyAutoHands/actions/runs/49661737316) · [dashboard →](https://pyautolabs.github.io/PyAutoHands/)
+📦 **2026.12.15.1** · shipped 2026-12-15 (1d ago) · last train run ✓ [2026-12-16](https://github.com/PyAutoLabs/PyAutoHands/actions/runs/49805203280) · [dashboard →](https://pyautolabs.github.io/PyAutoHands/)
 <!-- hands:end -->
 
 ## How PyAutoHands works
