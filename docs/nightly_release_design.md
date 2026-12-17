@@ -75,10 +75,21 @@ Phases A→C and is invoked by the workflow — logic stays in the conductor
 
 ## 3. The nightly sequence
 
-Workflow: `PyAutoBrain/.github/workflows/nightly-release.yml`,
-`schedule: 0 2 * * *` (every night — quiet nights exit at step 2 in seconds,
-so weekend scheduling costs nothing and weekend merges release on time) +
-`workflow_dispatch` for manual runs. Credentials: a per-job `pyautolabs-bot`
+Workflow: `PyAutoBrain/.github/workflows/nightly-release.yml`, started every
+night at 02:00 UTC (quiet nights exit at step 2 in seconds, so weekend
+scheduling costs nothing and weekend merges release on time).
+
+**Starters (changed 2026-12-17, PyAutoBrain#860).** The workflow has no
+`schedule:` of its own, because GitHub was delivering it 6-19 hours late. Its
+`trigger` input records who started it:
+
+- `timer`: the Cloudflare Worker in `PyAutoBrain/nightly_timer/`, at 02:00 UTC.
+- `backup`: `nightly-release-backup.yml`, on GitHub's schedule. It acts only
+  when no automatic run reached an outcome for the latest 02:00 UTC slot, and
+  says so on Slack.
+- `manual` (the default): a human's own dispatch.
+
+Credentials: a per-job `pyautolabs-bot`
 GitHub App token minted from `vars.APP_CLIENT_ID` / `secrets.APP_PRIVATE_KEY`
 (owner-wide: actions write to dispatch/poll Build + Heart workflows, contents
 read for commits/tags, issues read for `release-blocker`, variables write for the
@@ -87,7 +98,7 @@ read for commits/tags, issues read for `release-blocker`, variables write for th
 
 | Step | Action | On stop |
 |------|--------|---------|
-| 0 | **Kill switch** — repo var `NIGHTLY_RELEASES` ≠ `true` → exit | silent (pausing is a human act; the pause itself was the notification) |
+| 0 | **Kill switch** (timer and backup runs) — repo var `NIGHTLY_RELEASES` ≠ `true` → exit | silent (pausing is a human act; the pause itself was the notification) |
 | 1 | **Same-day guard** — a live release tag `YYYY.M.D.*` already exists today → exit | notify: `already released today, skipped` |
 | 2 | **Activity gate** (§4) — no qualifying activity in the window → exit | notify: `no activity, skipped` |
 | 3 | **Known-red check** (§5) — open release-blocking issue → stop | **page**: `stopped — release-blocked by <issue>` |
