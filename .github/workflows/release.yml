@@ -865,10 +865,12 @@ jobs:
   # pushed its tag, drop the `pending-release` label from each published-set PR
   # the tag CONTAINS (merge commit is an ancestor of the tag; PRs merged after
   # dispatch keep it). Mind's own verb decides — this job only runs it, without
-  # `--apply`, so Mind files are untouched here: the Mind half (deleting the
-  # ledger lines + regenerating the dashboard) stays with /review_release step 6,
-  # which commits to Mind with a human in the loop. Writing Mind main from this
-  # workflow would race the Mind self-heal bot and other sessions' pushes.
+  # `--apply`, so Mind files are untouched here. The Mind half (deleting the
+  # ledger lines + regenerating the dashboard) is Mind's own `release_clear.yml`,
+  # which this job dispatches with the version: it pushes to Mind main with a
+  # retry loop, so Mind is still written only by its own workflows. Until
+  # PyAutoMind#639 the Mind half waited for a human /review_release step 6,
+  # which nightly releases never run, and released lines piled up.
   # continue-on-error: a label sweep must never turn a published release red.
   clear_pending_release_labels:
     runs-on: ubuntu-latest
@@ -915,9 +917,29 @@ jobs:
             echo '```'
             cat clear_released.txt
             echo '```'
-            echo "Mind lines are cleared by /review_release step 6:"
-            echo "\`python3 scripts/lifecycle.py clear-released --version $VERSION --apply\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      # A separate mint so only PyAutoMind gets actions: write.
+      - name: Mint App token (dispatch Mind's release_clear)
+        id: mind_token
+        if: ${{ !cancelled() }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: PyAutoLabs
+          repositories: PyAutoMind
+          permission-actions: write
+      # Runs even if the label step failed: the Mind lines are a separate half.
+      - name: Dispatch PyAutoMind release_clear.yml
+        if: ${{ !cancelled() && steps.mind_token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.mind_token.outputs.token }}
+        run: |
+          VERSION="${{ needs.version_number.outputs.version_number }}"
+          gh workflow run release_clear.yml -R PyAutoLabs/PyAutoMind --ref main \
+            -f version="$VERSION"
+          echo "Mind lines: dispatched PyAutoMind release_clear.yml for $VERSION (its daily run is the backstop)" \
+            >> "$GITHUB_STEP_SUMMARY"
 
   publish_release_notes:
     runs-on: ubuntu-latest
