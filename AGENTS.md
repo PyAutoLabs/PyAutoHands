@@ -41,7 +41,7 @@ changing the pipeline itself, not by default.
 <!-- repos_sync:remote:begin -->
 ## Remote sessions (Claude Code on web and mobile)
 
-Three facts, measured in a web/mobile container. A session holding several
+Three facts, measured in web/mobile containers. A session holding several
 organs is cwd'd at the repos' *parent*, where no project hook fires, so
 nothing has set it up — this block is what does.
 
@@ -52,10 +52,11 @@ nothing has set it up — this block is what does.
   branch "not an ancestor" and the close-out acts on it.
 - **Run the suite in parallel**: `python3 -m pytest -q -n auto` (4 cores,
   ~3.5x).
-- **There is no `gh`, and installing one does not help** — it authenticates,
-  then 403s every repo-scoped call through the egress proxy. GitHub is the
-  `mcp__github__*` tools; `PyAutoBrain/skills/GITHUB_ACCESS.md` maps each
-  `gh` operation onto its tool and is the one full page on the subject.
+- **Probe GitHub once with a REST read, never install `gh`.** Some sessions
+  have `mcp__github__*` tools and no `gh`. Others (measured 2026-12-20) have a
+  preinstalled `gh` whose `gh api` REST works while `gh pr`/GraphQL is refused
+  and `gh auth status` exits 1. `PyAutoBrain/skills/GITHUB_ACCESS.md` has the
+  probe and both mappings, and is the one full page on the subject.
 <!-- repos_sync:remote:end -->
 
 <!-- repos_sync:history:begin -->
