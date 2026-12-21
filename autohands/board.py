@@ -144,13 +144,17 @@ def parse_owner_repo(url: str) -> tuple[str, str]:
 
 
 def _libraries() -> list[dict]:
-    """The released library set from the declared config surface."""
+    """The released library set from the declared config surface.
+
+    ``package`` is the PyPI name: ``pypi`` where an entry declares one, else the
+    import name.
+    """
     import yaml
 
     cfg = yaml.safe_load(CONFIG_PATH.read_text()) or {}
     libs = cfg.get("libraries") or []
     return [
-        {"name": str(l["name"]), "package": str(l["package"])}
+        {"name": str(l["name"]), "package": str(l.get("pypi") or l["package"])}
         for l in libs
         if isinstance(l, dict) and l.get("name") and l.get("package")
     ]

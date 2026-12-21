@@ -218,6 +218,12 @@ jobs:
                 path: PyAutoLens
               - repository: PyAutoLabs/PyAutoCTI
                 path: PyAutoCTI
+              # version_from_metadata: this library reads `__version__` from its
+              # installed metadata, so there is no literal to stamp (the sed would
+              # corrupt the lookup). "Check the built version" covers it instead.
+              - repository: PyAutoLabs/PyAutoReduce
+                path: PyAutoReduce
+                version_from_metadata: true
         steps:
         - uses: actions/checkout@v4
           with:
@@ -245,7 +251,8 @@ jobs:
           uses: actions/setup-python@v5
           with:
             python-version: ${{ matrix.python-version }}
-        - name: Build
+        - name: Stamp version in build tree
+          if: "${{ !matrix.project.version_from_metadata }}"
           run: |
             pushd "${{ matrix.project.path }}"
             export VERSION="${{ needs.version_number.outputs.version_number }}"
@@ -280,9 +287,22 @@ jobs:
               echo "::error::No __init__.py carries a __version__ stamp — the sed matched nothing."
               exit 1
             fi
+        - name: Build
+          run: |
+            pushd "${{ matrix.project.path }}"
+            export VERSION="${{ needs.version_number.outputs.version_number }}"
+            if [ -z "$VERSION" ]; then
+              echo "::error::VERSION is empty — refusing to build (would stamp the source-install fallback)."
+              exit 1
+            fi
             python3 -m pip install --upgrade build
             python3 -m build
             popd
+        - name: Check the built version
+          run: |
+            python3 PyAutoHands/autohands/check_built_version.py \
+              --dist "${{ matrix.project.path }}/dist" \
+              --version "${{ needs.version_number.outputs.version_number }}"
         - name: Check built distributions for direct-reference URLs
           run: |
             # Surface any git+ direct-URL footgun early and loudly. PyPI and
@@ -324,7 +344,7 @@ jobs:
         # TODO(token-phase-1b): switch when PyPI trusted publishers are registered.
         # Trusted publishing (OIDC) replaces TWINE_PASSWORD/secrets.TEST_PYPI once
         # TestPyPI lists PyAutoLabs/PyAutoHands release.yml (environment
-        # `testpypi`) as a trusted publisher for all six projects. Until the
+        # `testpypi`) as a trusted publisher for all seven projects. Until the
         # human confirms that, the twine step below stays live — do not enable
         # this before then or the rehearsal cannot publish. Replacement:
         #
@@ -367,7 +387,7 @@ jobs:
             popd
         - name: Wait for packages and install
           run: |
-            export PACKAGES=("autonerves" "autoarray" "autofit" "autogalaxy" "autolens" "autocti")
+            export PACKAGES=("autonerves" "autoarray" "autofit" "autogalaxy" "autolens" "autocti" "pyautoreduce")
             export VERSION="${{ needs.version_number.outputs.version_number }}"
 
             # Wait for each package to become available on test PyPI.
@@ -394,10 +414,11 @@ jobs:
             done
 
             echo "All packages available. Installing with pinned versions..."
-            # Install all 6 PyAuto packages in a single command with all versions
+            # Install all 7 PyAuto packages in a single command with all versions
             # pinned. This prevents pip from substituting unrelated packages with
             # the same names from production PyPI (e.g. autonerves 0.7.7, autofit 0.73.1)
-            # during dependency resolution.
+            # during dependency resolution. pyautoreduce has no [optional] extra
+            # (its extras are heavy per-instrument stacks), so it is plain.
             #
             # Retry the install command — TestPyPI's simple index has CDN
             # consistency issues. The wait loop above can succeed for a version
@@ -413,7 +434,8 @@ jobs:
                   "autofit[optional]==$VERSION" \
                   "autogalaxy[optional]==$VERSION" \
                   "autolens[optional]==$VERSION" \
-                  "autocti[optional]==$VERSION"; do
+                  "autocti[optional]==$VERSION" \
+                  "pyautoreduce==$VERSION"; do
               ((install_cnt=install_cnt+1))
               if [[ $install_cnt -ge 30 ]]; then
                 echo "ERROR: Install failed after 30 attempts (5min)"
@@ -461,6 +483,9 @@ jobs:
       fail-fast: false
       matrix:
         python-version: [3.12]
+        # autoreduce_workspace has no row on purpose (PyAutoHands#358): its
+        # scripts need archive downloads and per-instrument stacks, and it has no
+        # release profile. Its own CI runs the offline scripts.
         workspace:
           - { repo: PyAutoLabs/autofit_workspace,    path: autofit_workspace }
           - { repo: PyAutoLabs/autogalaxy_workspace, path: autogalaxy_workspace }
@@ -602,6 +627,12 @@ jobs:
           path: PyAutoLens
         - repository: PyAutoLabs/PyAutoCTI
           path: PyAutoCTI
+        # version_from_metadata: this library reads `__version__` from its
+        # installed metadata, so there is no literal to stamp (the sed would
+        # corrupt the lookup). "Check the built version" covers it instead.
+        - repository: PyAutoLabs/PyAutoReduce
+          path: PyAutoReduce
+          version_from_metadata: true
     steps:
     - uses: actions/checkout@v4
       with:
@@ -647,6 +678,7 @@ jobs:
         git config --global user.email "346909844+pyautolabs-bot[bot]@users.noreply.github.com"
         git config --global user.name "pyautolabs-bot[bot]"
     - name: Stamp version in build tree
+      if: "${{ !matrix.project.version_from_metadata }}"
       # Stamps the wheels only — the stamp is NOT committed back to the library
       # repo. Daily "Update version to X" commits to every library main were the
       # stale-CI/noise engine behind the June/July 2026 accidental-release
@@ -755,13 +787,22 @@ jobs:
       run: |
         pushd "${{ matrix.project.path }}"
         export VERSION="${{ needs.version_number.outputs.version_number }}"
+        if [ -z "$VERSION" ]; then
+          echo "::error::VERSION is empty — refusing to build."
+          exit 1
+        fi
         sed -i "s/^\(\s*\"auto[a-z]*\)\(==[0-9][0-9.]*\)\{0,1\}\"/\1==$VERSION\"/g" pyproject.toml
         python3 -m pip install --upgrade build
         python3 -m build
+    - name: Check the built version
+      run: |
+        python3 PyAutoHands/autohands/check_built_version.py \
+          --dist "${{ matrix.project.path }}/dist" \
+          --version "${{ needs.version_number.outputs.version_number }}"
     # TODO(token-phase-1b): switch when PyPI trusted publishers are registered.
     # Trusted publishing (OIDC) replaces TWINE_PASSWORD/secrets.PYPI once PyPI
     # lists PyAutoLabs/PyAutoHands release.yml (environment `pypi`) as a
-    # trusted publisher for autonerves/autofit/autoarray/autogalaxy/autolens/autocti.
+    # trusted publisher for autonerves/autofit/autoarray/autogalaxy/autolens/autocti/pyautoreduce.
     # Until the human confirms that, the twine step below stays live — do not
     # enable this before then or the release cannot publish. Replacement:
     #
@@ -890,7 +931,7 @@ jobs:
           client-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: PyAutoLabs
-          repositories: PyAutoMind,PyAutoNerves,PyAutoFit,PyAutoArray,PyAutoGalaxy,PyAutoLens,PyAutoCTI
+          repositories: PyAutoMind,PyAutoNerves,PyAutoFit,PyAutoArray,PyAutoGalaxy,PyAutoLens,PyAutoCTI,PyAutoReduce
           permission-contents: read
           permission-issues: write
           permission-pull-requests: write
@@ -964,6 +1005,8 @@ jobs:
             token_repos: PyAutoFit,PyAutoArray,PyAutoGalaxy,PyAutoLens
           - repo: PyAutoLabs/PyAutoCTI
             token_repos: PyAutoFit,PyAutoArray,PyAutoCTI
+          - repo: PyAutoLabs/PyAutoReduce
+            token_repos: PyAutoReduce
     steps:
     - uses: actions/checkout@v4
       with:
@@ -1009,6 +1052,9 @@ jobs:
         python-version: [3.12]
         # `assistant`: the assistant repo whose colab/contexts.yaml stamps each
         # generated notebook's Colab Gemini instructions (PyAutoHands#324).
+        # autoreduce_workspace has no row on purpose (PyAutoHands#358): it has no
+        # notebooks, no Colab setup and no version handshake with its library.
+        # Phase 9b of the data-reduction epic decides those.
         # Empty = no instructions; a root without the file fails generation
         # loudly. Merge order: each named assistant's colab/contexts.yaml must be
         # on its main before this is released (autolens_assistant, then
@@ -1302,7 +1348,7 @@ jobs:
         env:
           VERSION: ${{ needs.version_number.outputs.version_number }}
         run: |
-          PACKAGES=(autonerves autoarray autofit autogalaxy autolens autocti)
+          PACKAGES=(autonerves autoarray autofit autogalaxy autolens autocti pyautoreduce)
           # 60 attempts x 10s = 10 min per package, far beyond the ~3 min lag seen.
           for PACKAGE in "${PACKAGES[@]}"; do
             cnt=0
@@ -1580,10 +1626,12 @@ jobs:
   # is the terminal step that records the resolved TestPyPI version so the caller
   # (the Brain Release Agent / Heart) can `pip install` exactly those wheels.
   #
-  # Gating on `release_test_pypi` means the artifact exists IFF all six wheels
+  # Gating on `release_test_pypi` means the artifact exists IFF all seven wheels
   # built, uploaded, and became installable on TestPyPI at this version — so the
   # artifact's presence is itself the "rehearsal succeeded" signal.
   # ---------------------------------------------------------------------------
+  # autoreduce_assistant has no pair on purpose (PyAutoHands#358): it is private
+  # until phase 9b of the data-reduction epic, which adds one.
   wiki_currency_check_autocti:
     needs:
       - resolve_mode
@@ -1648,7 +1696,7 @@ jobs:
   # is the terminal step that records the resolved TestPyPI version so the caller
   # (the Brain Release Agent / Heart) can `pip install` exactly those wheels.
   #
-  # Gating on `release_test_pypi` means the artifact exists IFF all six wheels
+  # Gating on `release_test_pypi` means the artifact exists IFF all seven wheels
   # built, uploaded, and became installable on TestPyPI at this version — so the
   # artifact's presence is itself the "rehearsal succeeded" signal.
   # ---------------------------------------------------------------------------
@@ -1678,7 +1726,7 @@ jobs:
             "mode": "rehearsal",
             "index": "testpypi",
             "version": "$VERSION",
-            "packages": ["autonerves", "autoarray", "autofit", "autogalaxy", "autolens", "autocti"],
+            "packages": ["autonerves", "autoarray", "autofit", "autogalaxy", "autolens", "autocti", "pyautoreduce"],
             "run_id": "${{ github.run_id }}",
             "run_attempt": "${{ github.run_attempt }}",
             "build_sha": "${{ github.sha }}",
@@ -1693,14 +1741,15 @@ jobs:
           {
             echo "## TestPyPI rehearsal complete"
             echo ""
-            echo "Published \`autonerves / autoarray / autofit / autogalaxy / autolens / autocti == $VERSION\` to TestPyPI."
+            echo "Published \`autonerves / autoarray / autofit / autogalaxy / autolens / autocti / pyautoreduce == $VERSION\` to TestPyPI."
             echo "Halted before PyPI upload, git tags, and workspace notebook commits."
             echo ""
             echo "Install exactly these wheels with:"
             echo '```bash'
             echo "pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple \\"
             echo "  autonerves[optional]==$VERSION autoarray[optional]==$VERSION autofit[optional]==$VERSION \\"
-            echo "  autogalaxy[optional]==$VERSION autolens[optional]==$VERSION autocti[optional]==$VERSION"
+            echo "  autogalaxy[optional]==$VERSION autolens[optional]==$VERSION autocti[optional]==$VERSION \\"
+            echo "  pyautoreduce==$VERSION"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload rehearsal version artifact

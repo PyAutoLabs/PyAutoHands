@@ -115,12 +115,12 @@ outcome).
 ## 4. The activity gate
 
 **Definition: qualifying activity = at least one commit on `main`, in any of
-the 11 release-relevant repos, since the last nightly outcome (shipped or
+the 12 release-relevant repos, since the last nightly outcome (shipped or
 skipped), that is not a pipeline self-commit.**
 
 - **Repo set** (from `repos.yaml` roles; the set `release.yml` builds or
   regenerates): libraries `PyAutoNerves, PyAutoFit, PyAutoArray, PyAutoGalaxy,
-  PyAutoLens`; workspaces `autofit_workspace, autogalaxy_workspace,
+  PyAutoLens, PyAutoReduce`; workspaces `autofit_workspace, autogalaxy_workspace,
   autolens_workspace`; tutorials `HowToFit, HowToGalaxy, HowToLens`.
 - **Signal**: commits to `main` (`GET /repos/{owner}/{repo}/commits?sha=main&since=<window>`).
   Merged PRs need no separate query — a merged PR *is* commits on `main`;
@@ -143,7 +143,7 @@ skipped), that is not a pipeline self-commit.**
   bot identity** (`GitHub Actions bot` / `richard@rghsoftware.co.uk` as
   configured in `release.yml`). Both conditions are pipeline-controlled, so
   drift is a phase-2 unit-testable contract, not a hope.
-- Empty result across all 11 repos → skip, loudly.
+- Empty result across all 12 repos → skip, loudly.
 
 ### Library Colab links (PyAutoHands#350)
 

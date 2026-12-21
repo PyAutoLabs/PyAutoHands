@@ -179,6 +179,31 @@ jobs:
           cd PyAutoCTI
           python -m pytest test_autocti/ --tb=short
 
+  # PyAutoReduce (PyAutoHands#358). Its own job: it is standalone, so it needs
+  # none of the other checkouts. 3.12 and 3.13 are the versions it declares.
+  reduce_unit_tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: PyAutoLabs/PyAutoReduce, path: PyAutoReduce }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install PyAutoReduce
+        run: |
+          python -m pip install --upgrade pip wheel
+          pip install -e "./PyAutoReduce[test]"
+      - name: Run tests
+        env:
+          MPLCONFIGDIR: /tmp/matplotlib
+        run: |
+          cd PyAutoReduce
+          python -m pytest test_autoreduce/ --tb=short
+
   cti_smoke_tests:
     runs-on: ubuntu-latest
     strategy:
@@ -235,7 +260,7 @@ jobs:
 
   summary:
     runs-on: ubuntu-latest
-    needs: [unit_tests, smoke_tests, cti_unit_tests, cti_smoke_tests]
+    needs: [unit_tests, smoke_tests, cti_unit_tests, cti_smoke_tests, reduce_unit_tests]
     if: always()
     steps:
       - name: Post summary
@@ -249,7 +274,8 @@ jobs:
             echo "| smoke_tests  | ${{ needs.smoke_tests.result }} |"
             echo "| cti_unit_tests  | ${{ needs.cti_unit_tests.result }}  |"
             echo "| cti_smoke_tests | ${{ needs.cti_smoke_tests.result }} |"
+            echo "| reduce_unit_tests | ${{ needs.reduce_unit_tests.result }} |"
             echo ""
-            echo "**Required and supported:** 3.12, 3.13, 3.14 (PyAutoCTI: 3.12, 3.13 until arcticpy builds on 3.14)."
+            echo "**Required and supported:** 3.12, 3.13, 3.14 (PyAutoCTI: 3.12, 3.13 until arcticpy builds on 3.14; PyAutoReduce: 3.12, 3.13)."
             echo "**Current source metadata rejects:** Python 3.11 and older."
           } >> "$GITHUB_STEP_SUMMARY"

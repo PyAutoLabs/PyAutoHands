@@ -23,7 +23,7 @@ import subprocess
 from argparse import ArgumentParser
 
 
-PACKAGES = "autonerves / autofit / autoarray / autogalaxy / autolens"
+PACKAGES = "autonerves / autofit / autoarray / autogalaxy / autolens / autocti / pyautoreduce"
 
 # Repos that get a GitHub Release — mirrors the publish_release_notes matrix in
 # release.yml. Order sets the "Releases:" link order (upstream → downstream).
@@ -33,6 +33,7 @@ RELEASE_REPOS = [
     ("PyAutoGalaxy", "PyAutoLabs/PyAutoGalaxy"),
     ("PyAutoLens", "PyAutoLabs/PyAutoLens"),
     ("PyAutoCTI", "PyAutoLabs/PyAutoCTI"),
+    ("PyAutoReduce", "PyAutoLabs/PyAutoReduce"),
 ]
 
 # Slack's per-message `text` ceiling is 40000 chars; stay under it with headroom
