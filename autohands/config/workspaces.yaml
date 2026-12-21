@@ -19,7 +19,8 @@ run_all:
 
 # libraries: the released library set (release.yml's matrix order). The
 # release board (autohands/board.py) reads this to render versions and PyPI
-# status; name = repo, package = the import/PyPI name.
+# status; name = repo, package = the import name, pypi = the PyPI name when it
+# differs (`autoreduce` on PyPI is an unrelated project).
 libraries:
   - {name: PyAutoNerves, package: autonerves}
   - {name: PyAutoFit, package: autofit}
@@ -27,6 +28,7 @@ libraries:
   - {name: PyAutoGalaxy, package: autogalaxy}
   - {name: PyAutoLens, package: autolens}
   - {name: PyAutoCTI, package: autocti}
+  - {name: PyAutoReduce, package: autoreduce, pypi: pyautoreduce}
 
 # slow_skip_check: the default audit targets when none are given on the CLI.
 slow_skip_default:

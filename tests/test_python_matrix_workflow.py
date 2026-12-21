@@ -69,7 +69,7 @@ def test_python_314_is_a_required_leg_not_an_isolated_experiment():
         assert "continue-on-error" not in jobs[name]
 
     assert sorted(jobs["summary"]["needs"]) == [
-        "cti_smoke_tests", "cti_unit_tests", "smoke_tests", "unit_tests"
+        "cti_smoke_tests", "cti_unit_tests", "reduce_unit_tests", "smoke_tests", "unit_tests"
     ]
 
 
@@ -87,6 +87,14 @@ def test_cti_legs_are_required_and_skip_314_until_arcticpy_builds():
             u.endswith("/PyAutoHeart/.github/actions/install-arcticpy@main") for u in uses
         )
         assert not any("arcticpy==" in str(s) for s in jobs[name]["steps"])
+
+
+def test_reduce_leg_is_required_on_the_versions_it_declares():
+    """The reduction library (PyAutoHands#358) is standalone: one checkout, no chain."""
+    job = load_workflow()["jobs"]["reduce_unit_tests"]
+    assert job["strategy"]["matrix"]["python-version"] == ["3.12", "3.13"]
+    assert "continue-on-error" not in job
+    assert len([s for s in job["steps"] if "checkout" in s.get("uses", "")]) == 1
 
 
 def test_no_below_floor_success_or_banner_contract_remains():

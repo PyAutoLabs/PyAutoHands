@@ -104,6 +104,8 @@ fi
 # The last entry is the AI assistant repo. No notebook generation; release.yml's
 # release_workspaces job stamps its workspace version and regenerates
 # wiki/core/api_audit_baseline.json against the released wheels.
+# The reduction workspace is left out on purpose (PyAutoHands#358): it has no
+# notebooks to generate. Phase 9b of the data-reduction epic decides that.
 WORKSPACE_SPECS=(
     "autofit_workspace                    autofit      true   false"
     "autogalaxy_workspace                 autogalaxy   true   false"

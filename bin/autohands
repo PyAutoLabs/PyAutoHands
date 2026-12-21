@@ -118,6 +118,7 @@ INTERNAL_MODULES=(
   result_collector      # per-run JSON result library
   cli_noise             # smoke-run CLI-noise parser + cli_noise.json writer (M7b)
   generate_autofit      # generate.py's autofit-specific branch
+  check_built_version   # release.yml helper: refuses a built wheel/sdist whose version is not the release (#358)
   rehearsed_commits     # release.yml helper: pins/resolves the rehearsed library commits (#337)
 )
 

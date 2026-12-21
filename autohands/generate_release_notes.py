@@ -34,6 +34,7 @@ UPSTREAM_DEPS = {
         "PyAutoLabs/PyAutoFit",
         "PyAutoLabs/PyAutoArray",
     ],
+    "PyAutoLabs/PyAutoReduce": [],
 }
 
 # Human-readable short names
@@ -44,6 +45,7 @@ REPO_NAMES = {
     "PyAutoLabs/PyAutoGalaxy": "PyAutoGalaxy",
     "PyAutoLabs/PyAutoLens": "PyAutoLens",
     "PyAutoLabs/PyAutoCTI": "PyAutoCTI",
+    "PyAutoLabs/PyAutoReduce": "PyAutoReduce",
 }
 
 # Base branches per repo
@@ -53,6 +55,7 @@ BASE_BRANCHES = {
     "PyAutoLabs/PyAutoGalaxy": "main",
     "PyAutoLabs/PyAutoLens": "main",
     "PyAutoLabs/PyAutoCTI": "main",
+    "PyAutoLabs/PyAutoReduce": "main",
 }
 
 

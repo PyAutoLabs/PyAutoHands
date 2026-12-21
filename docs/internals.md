@@ -438,7 +438,7 @@ The PyAutoBrain files that implement it (changed in the Brain PR that merges wit
      "mode": "rehearsal",
      "index": "testpypi",
      "version": "2026.11.12.1.dev123401",
-     "packages": ["autonerves", "autoarray", "autofit", "autogalaxy", "autolens", "autocti"],
+     "packages": ["autonerves", "autoarray", "autofit", "autogalaxy", "autolens", "autocti", "pyautoreduce"],
      "run_id": "12345678901",
      "run_attempt": "1",
      "build_sha": "<PyAutoHands commit that ran the rehearsal>",
