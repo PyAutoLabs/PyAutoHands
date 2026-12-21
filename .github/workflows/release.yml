@@ -39,7 +39,7 @@ on:
         required: false
         default: ''
       commit_shas:
-        description: 'JSON {"PyAutoNerves": "<sha>", ...} for all six libraries. Rehearsal: build exactly these (default: main HEADs, pinned once at run start). Live: must equal the rehearsal record (with rehearsal_run_id), or must match some recent rehearsal record (without it).'
+        description: 'JSON {"PyAutoNerves": "<sha>", ...} for all seven libraries. Rehearsal: build exactly these (default: main HEADs, pinned once at run start). Live: must equal the rehearsal record (with rehearsal_run_id), or must match some recent rehearsal record (without it).'
         required: false
         default: ''
 
