@@ -78,8 +78,8 @@ def test_drift_jobs_tolerate_a_missing_report_and_never_call_it_drift():
 
 
 def test_each_drift_job_downloads_its_own_report():
-    """Two assistants sharing one artifact name filed autocti's report on autolens
-    (autolens_assistant#197): `download-artifact` takes the newest of a name."""
+    """Two checks sharing one artifact name filed one assistant's report on another:
+    `download-artifact` takes the newest artifact of a name."""
     names = {}
     for name, job in drift_jobs(jobs()).items():
         (download,) = [s for s in job["steps"] if s.get("name") == "Download drift report"]
