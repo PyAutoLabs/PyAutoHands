@@ -426,6 +426,29 @@ def test_no_path_user_or_host_reaches_the_committed_json(tmp_path, monkeypatch):
     assert board._load_local_runs(out) == [run]
 
 
+def test_a_report_in_another_shape_is_skipped_with_one_line(tmp_path, capsys):
+    good = _run_dir(tmp_path, "2026-06-01T02-00-00Z", summary={"passed": 1})
+    for stamp, body in (("2026-06-02T02-00-00Z", [1, 2]),
+                        ("2026-06-03T02-00-00Z", {"summary": ["passed"]})):
+        (_run_dir(tmp_path, stamp) / "report.json").write_text(json.dumps(body))
+    doc = board.distill_local_runs(tmp_path)
+    assert [r["timestamp"] for r in doc["runs"]] == [good.name]
+    err = capsys.readouterr().err.splitlines()
+    assert [line.split(":")[0] for line in err] == ["skipped 2026-06-02T02-00-00Z",
+                                                    "skipped 2026-06-03T02-00-00Z"]
+
+
+def test_a_run_dated_in_the_future_is_dropped(tmp_path):
+    """It would never expire. Up to a day ahead is clock skew."""
+    skewed, wrong = _stamp(-0.5), _stamp(-2)
+    for stamp in (skewed, wrong):
+        _run_dir(tmp_path, stamp, summary={"passed": 1})
+    assert [r["timestamp"] for r in board.distill_local_runs(tmp_path)["runs"]] == [skewed]
+    committed = tmp_path / "local_runs.json"
+    committed.write_text(json.dumps({"runs": [_local_run(skewed), _local_run(wrong)]}))
+    assert [r["timestamp"] for r in board._load_local_runs(committed)] == [skewed]
+
+
 def test_nothing_to_distill_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(board._run_all(), "RESULTS_BASE", tmp_path / "run_logs")
     assert board.main(["--publish-local-runs", str(tmp_path / "out.json")]) == 2

@@ -108,6 +108,7 @@ LOCAL_RUNS_FILE = HANDS_HOME / "state" / "local_runs.json"
 LOCAL_RUNS_SCHEMA_VERSION = 1
 LOCAL_RUNS_KEPT = 10
 LOCAL_RUNS_FRESH_DAYS = 14
+LOCAL_RUNS_AHEAD_DAYS = 1       # clock skew; a run dated later would never expire
 LOCAL_RUN_TYPES = ("smoke", "release")
 LOCAL_RUN_COUNTS = ("passed", "failed", "skipped", "timeout")
 
@@ -314,7 +315,10 @@ def _known_projects() -> set[str]:
 
 def _public_runs(rows: list) -> list[dict]:
     known = _known_projects()
-    runs = [r for r in (_public_run(row, known) for row in rows) if r]
+    latest = (datetime.datetime.now(datetime.timezone.utc)
+              + datetime.timedelta(days=LOCAL_RUNS_AHEAD_DAYS)).strftime("%Y-%m-%dT%H-%M-%SZ")
+    runs = [r for r in (_public_run(row, known) for row in rows)
+            if r and r["timestamp"] <= latest]
     return sorted(runs, key=lambda r: r["timestamp"], reverse=True)[:LOCAL_RUNS_KEPT]
 
 
@@ -331,9 +335,15 @@ def distill_local_runs(base: Path | None = None) -> dict:
     """The newest runs under ``run_logs/``, as the committed document."""
     run_all = _run_all()
     base = Path(base) if base else run_all.RESULTS_BASE
-    # The rows `run_logs/index.md` is written from.
-    rows = [run_all._read_run_summary(d) for d in (base / "runs").glob("*/*/*/*")
-            if d.is_dir()]
+    rows = []
+    for run_dir in sorted((base / "runs").glob("*/*/*/*")):
+        if not run_dir.is_dir():
+            continue
+        try:   # the rows `run_logs/index.md` is written from
+            rows.append(run_all._read_run_summary(run_dir))
+        except (AttributeError, TypeError):
+            print(f"skipped {run_dir.name}: its report.json is not in the expected shape",
+                  file=sys.stderr)
     return {"schema_version": LOCAL_RUNS_SCHEMA_VERSION, "runs": _public_runs(rows)}
 
 

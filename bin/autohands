@@ -209,7 +209,7 @@ only in the paths given.
 
 <repo> must be one of: autofit_workspace, autogalaxy_workspace,
 autolens_workspace, autocti_workspace, HowToGalaxy, HowToLens, HowToFit, or
-auto{fit,galaxy,lens,cti}_assistant.
+auto{fit,galaxy,lens}_assistant.
 <new-tag> must look like YYYY.M.D.B. Idempotent.
 
 Called by the release.yml `release_workspaces` job so a workspace's README/docs

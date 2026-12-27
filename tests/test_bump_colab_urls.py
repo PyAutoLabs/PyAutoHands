@@ -149,12 +149,34 @@ def assistant_step():
     return row, step, [s.get("name") for s in job["steps"]]
 
 
-def test_every_assistant_is_covered(tmp_path):
+def test_exactly_the_assistants_a_release_tags_are_bumped(tmp_path):
+    """A dated link in a repository this job never tags would move to a tag
+    that does not exist (autocti_assistant has no matrix row yet)."""
+    text = (SCRIPT.parents[1] / ".github" / "workflows" / "release.yml").read_text()
+    matrix = yaml.safe_load(text)["jobs"]["release_workspaces"]["strategy"]["matrix"]
+    tagged = {r["repository"].split("/")[1] for r in matrix["workspace"]}
     f = tmp_path / "README.md"
-    names = ("autofit", "autogalaxy", "autolens", "autocti")
-    f.write_text("".join(f"{COLAB}/{n}_assistant/blob/2026.1.0.0/a.ipynb\n" for n in names))
+    names = [f"{n}_assistant" for n in ("autofit", "autogalaxy", "autolens", "autocti")]
+    f.write_text("".join(f"{COLAB}/{n}/blob/2026.1.0.0/a.ipynb\n" for n in names))
     assert run(tmp_path, "2026.5.0.0").returncode == 0
-    assert f.read_text().count("_assistant/blob/2026.5.0.0/") == 4
+    bumped = {n for n in names if f"{n}/blob/2026.5.0.0/" in f.read_text()}
+    assert bumped == tagged & set(names) and "autolens_assistant" in bumped
+
+
+def test_an_undated_assistant_link_is_reported_and_left_alone(tmp_path):
+    (tmp_path / "docs").mkdir()
+    for name in ("README.md", "docs/a.md"):
+        (tmp_path / name).write_text(NOTEBOOK.format("main") * 2)
+    (tmp_path / "docs" / "b.md").write_text(NOTEBOOK.format("2026.1.0.0"))
+    res = run(tmp_path, "2026.5.0.0", "README.md", "docs")
+    assert res.returncode == 0
+    (line,) = res.stderr.splitlines()
+    assert "left alone" in line and line.endswith("README.md docs/a.md")
+    assert (tmp_path / "README.md").read_text() == NOTEBOOK.format("main") * 2
+    assert "2026.5.0.0" in (tmp_path / "docs" / "b.md").read_text()
+    # Nothing undated, or no listed path: silent.
+    assert run(tmp_path, "2026.6.0.0", "docs/b.md").stderr == ""
+    assert run(tmp_path, "2026.6.0.0").stderr == ""
 
 
 def test_release_repins_the_assistants_own_links_and_nothing_else(tmp_path):
