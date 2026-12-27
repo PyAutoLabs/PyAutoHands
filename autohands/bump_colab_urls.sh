@@ -10,13 +10,12 @@
 #
 # <repo> is one of:
 #   autofit_workspace, autogalaxy_workspace, autolens_workspace, autocti_workspace
-#   autofit_assistant, autogalaxy_assistant, autolens_assistant
 #   HowToGalaxy, HowToLens, HowToFit
+#   an *_assistant that release.yml's release_workspaces matrix lists: any other
+#   assistant is never tagged, so its links must not move to a new tag
 # <old-tag> must match the date-based scheme YYYY.M.D.B (anything else is left alone,
 # so the bumper is a no-op until the URL sweep migrates URLs to canonical form).
 # With paths, an assistant link still on `blob/main` is reported, not rewritten.
-# autocti_assistant joins the list when release.yml's release_workspaces matrix
-# gains its row: until then no release tags that repository.
 # The script is idempotent: running it twice with the same tag is a no-op.
 
 set -eu
@@ -32,7 +31,16 @@ if ! [[ "$NEW_TAG" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 2
 fi
 
-PATTERN='(colab\.research\.google\.com/github/PyAutoLabs/((autofit|autogalaxy|autolens|autocti)_workspace|(autofit|autogalaxy|autolens)_assistant|HowToGalaxy|HowToLens|HowToFit)/blob/)[0-9]{4}\.[0-9]+\.[0-9]+\.[0-9]+/'
+# `- repository:` items are matrix rows, and only release_workspaces' name an
+# assistant (tests/test_bump_colab_urls.py compares this with the parsed YAML).
+MATRIX="$(dirname "${BASH_SOURCE[0]}")/../.github/workflows/release.yml"
+if [ ! -r "$MATRIX" ]; then
+  echo "bump_colab_urls.sh: cannot read the release matrix: $MATRIX" >&2
+  exit 1
+fi
+ASSISTANTS="$(sed -nE 's#^ +- repository: PyAutoLabs/(auto[a-z]+_assistant) *$#|\1#p' "$MATRIX" | tr -d '\n')"
+
+PATTERN="(colab\.research\.google\.com/github/PyAutoLabs/((autofit|autogalaxy|autolens|autocti)_workspace|HowToGalaxy|HowToLens|HowToFit${ASSISTANTS})/blob/)[0-9]{4}\.[0-9]+\.[0-9]+\.[0-9]+/"
 REPLACE="\${1}${NEW_TAG}/"
 
 UNDATED='colab\.research\.google\.com/github/PyAutoLabs/auto[a-z]+_assistant/blob/main/'

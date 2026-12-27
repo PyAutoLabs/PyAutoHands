@@ -135,32 +135,37 @@ def test_leaves_unscanned_extensions(tmp_path):
 
 # --- the assistants' own notebooks --------------------------------------------
 
+# Which assistants exist is the release matrix's to say: read, never named here.
+RELEASE = yaml.safe_load(
+    (SCRIPT.parents[1] / ".github" / "workflows" / "release.yml").read_text()
+)["jobs"]["release_workspaces"]
+ROWS = RELEASE["strategy"]["matrix"]["workspace"]
+TAGGED = {r["repository"].split("/")[1] for r in ROWS}
+# The assistant whose own Colab links a release re-pins.
+ROW = next(r for r in ROWS if r.get("colab_url_paths"))
+
 COLAB = "https://colab.research.google.com/github/PyAutoLabs"
-NOTEBOOK = f"{COLAB}/autolens_assistant/blob/{{}}/docs/colab/cosmos_web_ring_colab.ipynb"
+NOTEBOOK = f"{COLAB}/{ROW['repository'].split('/')[1]}/blob/{{}}/docs/colab/ring_colab.ipynb"
 
 
 def assistant_step():
-    """(the autolens_assistant matrix row, the bump step, the job's step names)."""
-    text = (SCRIPT.parents[1] / ".github" / "workflows" / "release.yml").read_text()
-    job = yaml.safe_load(text)["jobs"]["release_workspaces"]
-    (row,) = [r for r in job["strategy"]["matrix"]["workspace"]
-              if r["repository"] == "PyAutoLabs/autolens_assistant"]
-    (step,) = [s for s in job["steps"] if "bump_colab_urls.sh" in s.get("run", "")]
-    return row, step, [s.get("name") for s in job["steps"]]
+    """(that assistant's matrix row, the bump step, the job's step names)."""
+    (step,) = [s for s in RELEASE["steps"] if "bump_colab_urls.sh" in s.get("run", "")]
+    return ROW, step, [s.get("name") for s in RELEASE["steps"]]
 
 
 def test_exactly_the_assistants_a_release_tags_are_bumped(tmp_path):
     """A dated link in a repository this job never tags would move to a tag
-    that does not exist (autocti_assistant has no matrix row yet)."""
-    text = (SCRIPT.parents[1] / ".github" / "workflows" / "release.yml").read_text()
-    matrix = yaml.safe_load(text)["jobs"]["release_workspaces"]["strategy"]["matrix"]
-    tagged = {r["repository"].split("/")[1] for r in matrix["workspace"]}
+    that does not exist. The rows' `assistant:` keys name every assistant,
+    including one with no row of its own."""
+    names = sorted({r["assistant"] for r in ROWS if r.get("assistant")}
+                   | {n for n in TAGGED if n.endswith("_assistant")} | {"autonew_assistant"})
     f = tmp_path / "README.md"
-    names = [f"{n}_assistant" for n in ("autofit", "autogalaxy", "autolens", "autocti")]
     f.write_text("".join(f"{COLAB}/{n}/blob/2026.1.0.0/a.ipynb\n" for n in names))
     assert run(tmp_path, "2026.5.0.0").returncode == 0
     bumped = {n for n in names if f"{n}/blob/2026.5.0.0/" in f.read_text()}
-    assert bumped == tagged & set(names) and "autolens_assistant" in bumped
+    assert bumped == TAGGED & set(names)
+    assert ROW["repository"].split("/")[1] in bumped and "autonew_assistant" not in bumped
 
 
 def test_an_undated_assistant_link_is_reported_and_left_alone(tmp_path):
