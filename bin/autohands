@@ -200,14 +200,16 @@ cmd_url_check() {
 
 help_bump_colab_urls() {
   cat <<'EOF'
-autohands bump_colab_urls <new-tag>
+autohands bump_colab_urls <new-tag> [path...]
 
 Rewrite every URL of the form
   colab.research.google.com/github/PyAutoLabs/<repo>/blob/<old-tag>/...
-to use <new-tag>, in-place across *.rst, *.md, *.ipynb, *.py under cwd.
+to use <new-tag>, in-place across *.rst, *.md, *.ipynb, *.py under cwd, or
+only in the paths given.
 
 <repo> must be one of: autofit_workspace, autogalaxy_workspace,
-autolens_workspace, autocti_workspace, HowToGalaxy, HowToLens, HowToFit.
+autolens_workspace, autocti_workspace, HowToGalaxy, HowToLens, HowToFit, or
+an *_assistant that release.yml releases.
 <new-tag> must look like YYYY.M.D.B. Idempotent.
 
 Called by the release.yml `release_workspaces` job so a workspace's README/docs
@@ -567,7 +569,7 @@ EOF
 }
 help_board() { cat <<EOF
 autohands board [--md|--md-brief|--html|--json|--badge]
-                [--collect OUT] [--snapshot F]
+                [--collect OUT] [--snapshot F] [--publish-local-runs [OUT]]
 
 The release board — a phone-readable record of WHAT THE HANDS SHIPPED:
 released library versions (from git tags, the authoritative record), their
@@ -586,6 +588,11 @@ Formats (default --md):
 
   --collect OUT   gather a snapshot (GitHub + PyPI APIs) to OUT and exit
   --snapshot F    render from a previously collected snapshot (no network)
+  --publish-local-runs [OUT]
+                  distill this machine's run_logs/ into state/local_runs.json
+                  (counts only: no path, user or host name) for the board's
+                  "Local validation runs" section, and exit. Commit it by PR;
+                  the board drops a run after 14 days.
 
 Published automatically by .github/workflows/release_board.yml after every
 "PyAuto Release" run and daily.

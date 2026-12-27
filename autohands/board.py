@@ -19,6 +19,12 @@ derived from ``git remote`` and the library set from
 ``config/workspaces.yaml`` — organ code carries no instance facts (the
 tenant firewall).
 
+**Local validation runs.** ``run_logs/`` (``run_all.py``'s history) is
+gitignored and machine-local, so the published board cannot see it.
+``--publish-local-runs`` distills it into the committed
+``state/local_runs.json``, which ``collect()`` reads back: counts only, each run
+stamped with its age and dropped once older than ``LOCAL_RUNS_FRESH_DAYS``.
+
 Published by ``.github/workflows/release_board.yml``: the Pages page +
 ``badge.json`` + ``state.json`` (the organ-cockpit feed, contract v1 owned by
 the Brain) after every "PyAuto Release" run and daily, plus the README
@@ -26,6 +32,7 @@ strip between the ``hands:begin/end`` markers.
 
 Usage:
     python -m autohands.board --collect snapshot.json   # gather, write, exit
+    python -m autohands.board --publish-local-runs [OUT]  # distill run_logs/, write, exit
     python -m autohands.board [--snapshot F] --md|--md-brief|--html|--json|--badge|--state
 """
 
@@ -96,6 +103,14 @@ CONFIG_PATH = Path(__file__).resolve().parent / "config" / "workspaces.yaml"
 SCHEMA_VERSION = 1
 TRAIN_RUNS_SHOWN = 14
 NIGHTLY_RUNS_SHOWN = 10
+
+LOCAL_RUNS_FILE = HANDS_HOME / "state" / "local_runs.json"
+LOCAL_RUNS_SCHEMA_VERSION = 1
+LOCAL_RUNS_KEPT = 10
+LOCAL_RUNS_FRESH_DAYS = 14
+LOCAL_RUNS_AHEAD_DAYS = 1       # clock skew; a run dated later would never expire
+LOCAL_RUN_TYPES = ("smoke", "release")
+LOCAL_RUN_COUNTS = ("passed", "failed", "skipped", "timeout")
 
 CHECKIN_PROMPT = (
     "Use the release skill and treat this chat as an ongoing place to manage {owner} "
@@ -258,6 +273,117 @@ def _collect_runs(owner: str, repo: str, workflow: str, limit: int) -> list[dict
     return runs
 
 
+# --- local validation runs (run_logs/ → the committed state/local_runs.json) ---
+def _counts(raw: object) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: v if type(v := raw.get(k)) is int and v >= 0 else 0
+            for k in LOCAL_RUN_COUNTS}
+
+
+def _public_run(row: object, projects: set[str]) -> dict | None:
+    """One run, rebuilt from values this repo already publishes, or None.
+
+    The file is committed to a public repo, so nothing is scrubbed out of a
+    free string: no free string is carried. A run is a parsed timestamp, a
+    known run type, known project names and integers; any other run type or
+    project name (a path, a user or a host name) becomes ``other``."""
+    row = row if isinstance(row, dict) else {}
+    try:
+        at = datetime.datetime.strptime(
+            str(row.get("timestamp")), "%Y-%m-%dT%H-%M-%SZ")
+    except ValueError:
+        return None
+    per_project: dict = {}
+    raw = row.get("per_project")
+    for name, counts in (raw if isinstance(raw, dict) else {}).items():
+        total = per_project.setdefault(name if name in projects else "other", _counts({}))
+        for key, n in _counts(counts).items():
+            total[key] += n
+    kind = row.get("run_type")
+    return {"timestamp": at.strftime("%Y-%m-%dT%H-%M-%SZ"),
+            "run_type": kind if kind in LOCAL_RUN_TYPES else "other",
+            **_counts(row), "per_project": per_project}
+
+
+def _known_projects() -> set[str]:
+    """The project labels in ``config/workspaces.yaml``'s run matrix."""
+    import yaml
+
+    matrix = (yaml.safe_load(CONFIG_PATH.read_text()) or {}).get("run_all") or {}
+    return set(matrix) | {spec["report"] for spec in matrix.values()}
+
+
+def _public_runs(rows: list) -> list[dict]:
+    known = _known_projects()
+    latest = (datetime.datetime.now(datetime.timezone.utc)
+              + datetime.timedelta(days=LOCAL_RUNS_AHEAD_DAYS)).strftime("%Y-%m-%dT%H-%M-%SZ")
+    runs = [r for r in (_public_run(row, known) for row in rows)
+            if r and r["timestamp"] <= latest]
+    return sorted(runs, key=lambda r: r["timestamp"], reverse=True)[:LOCAL_RUNS_KEPT]
+
+
+def _run_all():
+    """The run-log writer (the module this one is imported beside)."""
+    try:
+        from autohands import run_all
+    except ImportError:
+        import run_all
+    return run_all
+
+
+def distill_local_runs(base: Path | None = None) -> dict:
+    """The newest runs under ``run_logs/``, as the committed document."""
+    run_all = _run_all()
+    base = Path(base) if base else run_all.RESULTS_BASE
+    rows = []
+    for run_dir in sorted((base / "runs").glob("*/*/*/*")):
+        if not run_dir.is_dir():
+            continue
+        try:   # the rows `run_logs/index.md` is written from
+            rows.append(run_all._read_run_summary(run_dir))
+        except (AttributeError, TypeError):
+            print(f"skipped {run_dir.name}: its report.json is not in the expected shape",
+                  file=sys.stderr)
+    return {"schema_version": LOCAL_RUNS_SCHEMA_VERSION, "runs": _public_runs(rows)}
+
+
+def _load_local_runs(path: Path | None = None) -> list[dict]:
+    """The committed runs, through the same allowlist; [] when none published."""
+    path = path or LOCAL_RUNS_FILE
+    if not path.is_file():
+        return []
+    doc = json.loads(path.read_text())
+    rows = doc.get("runs") if isinstance(doc, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError(f"{path.name} holds no runs list")
+    return _public_runs(rows)
+
+
+def _run_ts(run: dict) -> str:
+    """The run's directory timestamp (``T12-30-00Z``) as ISO 8601."""
+    day, _, clock = str(run.get("timestamp")).partition("T")
+    return f"{day}T{clock.replace('-', ':')}"
+
+
+def _local_runs(snapshot: dict, now: datetime.datetime | None = None) -> tuple[list[dict], str]:
+    """(the runs still fresh, what to say when there are none)."""
+    runs = snapshot.get("local_runs") or []
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    limit = datetime.timedelta(days=LOCAL_RUNS_FRESH_DAYS)
+    fresh = [r for r in runs if (t := _parse_ts(_run_ts(r))) and now - t <= limit]
+    if fresh:
+        return fresh, ""
+    if runs:
+        return [], (f"expired: the newest published local run is {_age(_run_ts(runs[0]), now)} "
+                    f"(shown for {LOCAL_RUNS_FRESH_DAYS} days)")
+    return [], "none published"
+
+
+def _project_counts(run: dict) -> str:
+    return "; ".join(f"{name} " + "/".join(str(c.get(k, 0)) for k in LOCAL_RUN_COUNTS)
+                     for name, c in sorted((run.get("per_project") or {}).items()))
+
+
 def collect() -> dict:
     """Gather the snapshot. Degrades per-section; never raises."""
     owner, repo = _owner_repo()
@@ -269,8 +395,13 @@ def collect() -> dict:
         "libraries": [],
         "train": [],
         "nightly": [],
+        "local_runs": [],
         "errors": [],
     }
+    try:
+        snapshot["local_runs"] = _load_local_runs()
+    except (OSError, ValueError) as e:
+        snapshot["errors"].append(f"local runs: {e}")
     if not owner:
         snapshot["errors"].append("could not derive owner from git remote")
         return snapshot
@@ -418,6 +549,18 @@ def _render_md(snapshot: dict) -> str:
                      f"{r.get('conclusion') or r.get('status')} ({_dur(r.get('duration_s'))})")
     if not snapshot.get("train"):
         lines.append("- _(run history unavailable)_")
+    lines += ["", "## Local validation runs", ""]
+    runs, why = _local_runs(snapshot)
+    if runs:
+        lines += ["Run by hand on a developer machine; counts are "
+                  "passed/failed/skipped/timeout.", "",
+                  "| Run | Type | Passed | Failed | Skipped | Timeout | Per project |",
+                  "|---|---|---|---|---|---|---|"]
+        lines += [f"| {_day(_run_ts(r))} ({_age(_run_ts(r))}) | {r['run_type']} | "
+                  + " | ".join(str(r[k]) for k in LOCAL_RUN_COUNTS)
+                  + f" | {_project_counts(r)} |" for r in runs]
+    else:
+        lines.append(f"- _({why})_")
     if snapshot.get("errors"):
         lines += ["", "_Sections unavailable this render: "
                   + "; ".join(snapshot["errors"]) + "_"]
@@ -530,6 +673,15 @@ def _render_html(snapshot: dict) -> str:
         )
         nightly = (f"<p class='meta'>nightly driver, newest first: "
                    f"<span class='strip'>{dots}</span></p>")
+    runs, why = _local_runs(snapshot)
+    run_rows = [
+        f"<tr class='{'fail' if r['failed'] or r['timeout'] else 'ok'}'><td class='dot'></td>"
+        f"<td class='name'>{_day(_run_ts(r))}</td>"
+        f"<td>{_html.escape(r['run_type'])} <span class='meta'>({_age(_run_ts(r))})</span></td>"
+        f"<td>{', '.join(f'{r[k]} {k}' for k in LOCAL_RUN_COUNTS)}</td>"
+        f"<td class='meta'>{_html.escape(_project_counts(r))}</td></tr>"
+        for r in runs] or [f"<tr class='unobs'><td class='dot'></td>"
+                           f"<td colspan='4'>{_html.escape(why)}</td></tr>"]
     errors = ""
     if snapshot.get("errors"):
         items = "".join(f"<li>{_html.escape(e)}</li>" for e in snapshot["errors"])
@@ -540,6 +692,7 @@ def _render_html(snapshot: dict) -> str:
          "count": len(snapshot["libraries"]) if snapshot.get("libraries") is not None and not snapshot.get("errors") else None},
         {"href": "#release-train", "label": "Release train",
          "count": len(snapshot["train"][:TRAIN_RUNS_SHOWN]) if snapshot.get("train") is not None and not snapshot.get("errors") else None},
+        {"href": "#local-runs", "label": "Local runs", "count": len(runs) or None},
     ])
     # The way back from the Pages board to the repository front door; owner
     # and repo come from the snapshot (the git remote), so nothing is
@@ -569,6 +722,10 @@ def _render_html(snapshot: dict) -> str:
 <h2 id="release-train">Release train</h2>
 <table class="recent">{''.join(train_rows)}</table>
 {nightly}
+<h2 id="local-runs">Local validation runs</h2>
+<p class="meta">Run by hand on a developer machine; per project, counts are
+passed/failed/skipped/timeout.</p>
+<table class="recent">{''.join(run_rows)}</table>
 {errors}
 {_boards_nav(snapshot)}
 <footer>Rendered by <code>autohands/board.py</code> from the GitHub + PyPI
@@ -758,6 +915,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="the organ-cockpit state.json feed (PyAutoBrain#416 contract v1)")
     ap.add_argument("--collect", metavar="OUT", default=None,
                     help="collect a snapshot to OUT (json) and exit")
+    ap.add_argument("--publish-local-runs", metavar="OUT", nargs="?", default=None,
+                    const=str(LOCAL_RUNS_FILE),
+                    help="distill run_logs/ to OUT (default: state/local_runs.json, "
+                         "to commit by PR) and exit")
     ap.add_argument("--snapshot", metavar="F", default=None,
                     help="render from a previously collected snapshot file")
     ns = ap.parse_args(argv)
@@ -767,6 +928,18 @@ def main(argv: list[str] | None = None) -> int:
         Path(ns.collect).write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n")
         print(f"collected → {ns.collect} ({len(snap['libraries'])} libraries, "
               f"{len(snap['train'])} train runs, {len(snap['errors'])} error(s))",
+              file=sys.stderr)
+        return 0
+
+    if ns.publish_local_runs:
+        doc = distill_local_runs()
+        if not doc["runs"]:
+            print("no readable run under run_logs/ — nothing written", file=sys.stderr)
+            return 2
+        out = Path(ns.publish_local_runs)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        print(f"distilled {len(doc['runs'])} run(s) → {out}; commit it by PR",
               file=sys.stderr)
         return 0
 
