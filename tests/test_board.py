@@ -355,3 +355,111 @@ def test_failed_collection_does_not_claim_zero_items_in_section_counts():
     page = board._render_html(snapshot)
     nav = re.search(r'<nav class="board-nav".*?</nav>', page, re.S).group()
     assert 'board-nav-count' not in nav
+
+
+# --- local validation runs (run_logs/ → state/local_runs.json) ------------------
+
+def _project():
+    """A project label of the run matrix, read from the config, never named here."""
+    return sorted(board._known_projects())[0]
+
+
+def _stamp(days_ago):
+    t = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days_ago)
+    return t.strftime("%Y-%m-%dT%H-%M-%SZ")
+
+
+def _run_dir(base, stamp, run_type="smoke", **report):
+    d = base / "runs" / run_type / stamp[:4] / stamp[5:7] / stamp
+    d.mkdir(parents=True)
+    (d / "report.json").write_text(json.dumps(report))
+    return d
+
+
+def _local_run(stamp, **kw):
+    counts = {"passed": 40, "failed": 2, "skipped": 3, "timeout": 1}
+    return {"timestamp": stamp, "run_type": "smoke", **counts,
+            "per_project": {"projx": dict(counts)}, **kw}
+
+
+def test_distill_takes_the_index_rows_newest_first(tmp_path):
+    counts = {"passed": 5, "failed": 1, "skipped": 2, "timeout": 1}
+    _run_dir(tmp_path, "2026-06-01T02-00-00Z", summary={"passed": 1})
+    _run_dir(tmp_path, "2026-06-03T02-00-00Z", "release",
+             summary=counts, per_project={_project(): counts})
+    (tmp_path / "runs" / "smoke" / "2026" / "06" / "2026-06-04T02-00-00Z").mkdir()  # crashed
+    doc = board.distill_local_runs(tmp_path)
+    assert [r["timestamp"] for r in doc["runs"]] == ["2026-06-03T02-00-00Z",
+                                                     "2026-06-01T02-00-00Z"]
+    assert doc["runs"][0] == {"timestamp": "2026-06-03T02-00-00Z", "run_type": "release",
+                              **counts, "per_project": {_project(): counts}}
+
+
+def test_no_path_user_or_host_reaches_the_committed_json(tmp_path, monkeypatch):
+    """The file goes to a public repo. Every string a report can carry is
+    poisoned here, run type and project names included; only the allowlisted
+    values come out."""
+    secrets = ["/home/someuser/work", "C:\\Users\\someuser", "someuser", "somehost",
+               "someuser@somehost", "/mnt/scratch", "~/runs"]
+    poison = " ".join(secrets)
+    base = tmp_path / "someuser" / "run_logs"
+    result = {"file": poison, "status": "failed", "error_message": poison,
+              "traceback": poison, "project": poison}
+    _run_dir(base, "2026-06-01T02-00-00Z", "someuser-somehost",
+             summary={"passed": 3, "failed": 1, poison: 9, "skipped": poison},
+             per_project={_project(): {"passed": 3, poison: 1},
+                          "/home/someuser/work": {"failed": 1}, "somehost": {"failed": 2}},
+             failures=[result], skipped=[result], slowest=[result], pr_changes=[poison],
+             runs=[{"project": poison, "directory": poison}], surface={poison: poison})
+    out = tmp_path / "local_runs.json"
+    monkeypatch.setattr(board._run_all(), "RESULTS_BASE", base)
+    assert board.main(["--publish-local-runs", str(out)]) == 0
+    text = out.read_text()
+    assert [s for s in secrets if s in text] == []
+    assert "/" not in text and "\\" not in text and "~" not in text and "@" not in text
+    (run,) = json.loads(text)["runs"]
+    assert run["run_type"] == "other" and run["skipped"] == 0
+    assert set(run["per_project"]) == {_project(), "other"}
+    assert run["per_project"]["other"]["failed"] == 3
+    # A hand-edited file goes through the same allowlist on the way in.
+    out.write_text(json.dumps({"runs": [{**run, "host": "somehost", "run_type": "someuser"}]}))
+    assert board._load_local_runs(out) == [run]
+
+
+def test_nothing_to_distill_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(board._run_all(), "RESULTS_BASE", tmp_path / "run_logs")
+    assert board.main(["--publish-local-runs", str(tmp_path / "out.json")]) == 2
+    assert not (tmp_path / "out.json").exists()
+
+
+def test_local_runs_render_with_their_age_and_expire():
+    old = board.LOCAL_RUNS_FRESH_DAYS + 1
+    snap = {**SNAP, "local_runs": [_local_run(_stamp(2)), _local_run(_stamp(old), passed=777)]}
+    md = board.render(snap, "md")
+    assert "## Local validation runs" in md
+    assert "(2d ago) | smoke | 40 | 2 | 3 | 1 | projx 40/2/3/1 |" in md
+    html = board.render(snap, "html")
+    assert 'id="local-runs"' in html and "40 passed, 2 failed, 3 skipped, 1 timeout" in html
+    assert "(2d ago)" in html and "projx 40/2/3/1" in html
+    assert "777" not in md + html                       # the older run has expired
+    # All expired, and none published, each say so; neither fabricates a row.
+    for runs, said in (([_local_run(_stamp(old))], f"expired: the newest published local run is {old}d ago"),
+                       ([], "none published")):
+        for fmt in ("md", "html"):
+            out = board.render({**SNAP, "local_runs": runs}, fmt)
+            assert said in out and "projx" not in out
+
+
+def test_the_committed_local_runs_file_is_what_the_board_would_write():
+    """Whatever is committed holds only allowlisted values (absent is fine)."""
+    if board.LOCAL_RUNS_FILE.is_file():
+        doc = json.loads(board.LOCAL_RUNS_FILE.read_text())
+        assert doc["runs"] == board._load_local_runs()
+
+
+def test_local_runs_do_not_change_the_other_surfaces():
+    """A record of hand-run validation is not a verdict: the badge, the README
+    strip and the cockpit feed ignore it."""
+    snap = {**SNAP, "local_runs": [_local_run(_stamp(1))]}
+    for fmt in ("md-brief", "badge", "state"):
+        assert board.render(snap, fmt) == board.render(SNAP, fmt), fmt
