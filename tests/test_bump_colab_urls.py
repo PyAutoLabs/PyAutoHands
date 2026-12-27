@@ -2,12 +2,14 @@ import os
 import subprocess
 from pathlib import Path
 
+import yaml
+
 SCRIPT = Path(__file__).resolve().parent.parent / "autohands" / "bump_colab_urls.sh"
 
 
-def run(directory, tag):
+def run(directory, tag, *paths):
     return subprocess.run(
-        ["bash", str(SCRIPT), tag],
+        ["bash", str(SCRIPT), tag, *paths],
         capture_output=True,
         text=True,
         cwd=directory,
@@ -129,3 +131,66 @@ def test_leaves_unscanned_extensions(tmp_path):
     result = run(tmp_path, "2026.5.0.0")
     assert result.returncode == 0
     assert f.read_text() == original
+
+
+# --- the assistants' own notebooks --------------------------------------------
+
+COLAB = "https://colab.research.google.com/github/PyAutoLabs"
+NOTEBOOK = f"{COLAB}/autolens_assistant/blob/{{}}/docs/colab/cosmos_web_ring_colab.ipynb"
+
+
+def assistant_step():
+    """(the autolens_assistant matrix row, the bump step, the job's step names)."""
+    text = (SCRIPT.parents[1] / ".github" / "workflows" / "release.yml").read_text()
+    job = yaml.safe_load(text)["jobs"]["release_workspaces"]
+    (row,) = [r for r in job["strategy"]["matrix"]["workspace"]
+              if r["repository"] == "PyAutoLabs/autolens_assistant"]
+    (step,) = [s for s in job["steps"] if "bump_colab_urls.sh" in s.get("run", "")]
+    return row, step, [s.get("name") for s in job["steps"]]
+
+
+def test_every_assistant_is_covered(tmp_path):
+    f = tmp_path / "README.md"
+    names = ("autofit", "autogalaxy", "autolens", "autocti")
+    f.write_text("".join(f"{COLAB}/{n}_assistant/blob/2026.1.0.0/a.ipynb\n" for n in names))
+    assert run(tmp_path, "2026.5.0.0").returncode == 0
+    assert f.read_text().count("_assistant/blob/2026.5.0.0/") == 4
+
+
+def test_release_repins_the_assistants_own_links_and_nothing_else(tmp_path):
+    """Run the release job's own arguments on a stand-in assistant checkout."""
+    row, step, _ = assistant_step()
+    assert "bump_colab_urls.sh\" \"$VERSION\" ${{ matrix.workspace.colab_url_paths }}" in step["run"]
+    assert "matrix.workspace.colab_url_paths != ''" in step["if"]
+    old = NOTEBOOK.format("2026.1.0.0")
+    linked = ["README.md", "docs/colab/cosmos_web_ring_colab.py",
+              "docs/colab/cosmos_web_ring_colab.ipynb"]
+    record = "benchmarks/runs/2026_01.md"
+    for name in [*linked, record]:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(old)
+    res = run(tmp_path, "2026.5.0.0", *row["colab_url_paths"].split())
+    assert res.returncode == 0 and res.stderr == ""
+    for name in linked:
+        assert (tmp_path / name).read_text() == NOTEBOOK.format("2026.5.0.0"), name
+    assert (tmp_path / record).read_text() == old     # a record of a past run
+
+
+def test_release_repins_an_assistant_before_its_chat_bundle_is_built():
+    """`chat_bundle.py --check` compares its artifacts byte for byte, so a link
+    rewritten after the bundle was built would turn the assistant's CI red."""
+    row, step, names = assistant_step()
+    assert names.index(step["name"]) < names.index("Regenerate API audit baseline")
+    # The bump alone: no new `latest-release` branch in the assistant.
+    assert row["bump_colab_urls"] is False
+
+
+def test_a_missing_path_is_reported_and_skipped(tmp_path):
+    (tmp_path / "README.md").write_text(NOTEBOOK.format("2026.1.0.0"))
+    res = run(tmp_path, "2026.5.0.0", "docs", "README.md")
+    assert res.returncode == 0 and "no such path, skipped: docs" in res.stderr
+    assert "2026.5.0.0" in (tmp_path / "README.md").read_text()
+    # Every path missing rewrites nothing, rather than the whole tree.
+    (tmp_path / "other.md").write_text(NOTEBOOK.format("2026.1.0.0"))
+    assert run(tmp_path, "2026.5.0.0", "nowhere").returncode == 0
+    assert "2026.1.0.0" in (tmp_path / "other.md").read_text()

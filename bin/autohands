@@ -200,14 +200,16 @@ cmd_url_check() {
 
 help_bump_colab_urls() {
   cat <<'EOF'
-autohands bump_colab_urls <new-tag>
+autohands bump_colab_urls <new-tag> [path...]
 
 Rewrite every URL of the form
   colab.research.google.com/github/PyAutoLabs/<repo>/blob/<old-tag>/...
-to use <new-tag>, in-place across *.rst, *.md, *.ipynb, *.py under cwd.
+to use <new-tag>, in-place across *.rst, *.md, *.ipynb, *.py under cwd, or
+only in the paths given.
 
 <repo> must be one of: autofit_workspace, autogalaxy_workspace,
-autolens_workspace, autocti_workspace, HowToGalaxy, HowToLens, HowToFit.
+autolens_workspace, autocti_workspace, HowToGalaxy, HowToLens, HowToFit, or
+auto{fit,galaxy,lens,cti}_assistant.
 <new-tag> must look like YYYY.M.D.B. Idempotent.
 
 Called by the release.yml `release_workspaces` job so a workspace's README/docs

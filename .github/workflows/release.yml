@@ -1112,6 +1112,7 @@ jobs:
             package: PyAutoLens
             generate_notebooks: false
             bump_colab_urls: false
+            colab_url_paths: README.md docs
             write_api_baseline: true
           - repository: PyAutoLabs/autofit_assistant
             name: autofit
@@ -1192,6 +1193,22 @@ jobs:
     # are gone: workspace version pins are obsolete under the compatibility-floor
     # check (PyAutoNerves#118) — the workspace's `version.minimum_library_version`
     # is bumped deliberately when scripts need new API, never by the release cron.
+    - name: Bump Colab URL tag refs
+      # Before the baseline step: an assistant's chat bundle is built from its
+      # own files, so it must be built after their links are final.
+      # `colab_url_paths` limits an assistant to the files that link its own
+      # notebooks (its benchmark records are left alone).
+      if: "${{ matrix.workspace.bump_colab_urls == true || matrix.workspace.colab_url_paths != '' }}"
+      run: |
+        VERSION="${{ needs.version_number.outputs.version_number }}"
+        pushd workspace
+        bash "$GITHUB_WORKSPACE/PyAutoHands/autohands/bump_colab_urls.sh" "$VERSION" ${{ matrix.workspace.colab_url_paths }}
+        # Stage tracked-file modifications only — exactly what the URL bumper
+        # can produce (it rewrites existing *.rst/*.md/*.ipynb/*.py in place).
+        # The former `git add -A` also swept unrelated leftovers into this
+        # commit under a misleading message (#156 step 2).
+        git add -u
+        git commit -m "Release $VERSION: bump Colab URL tag refs" || true
     - name: Regenerate API audit baseline
       if: "${{ matrix.workspace.write_api_baseline == true }}"
       env:
@@ -1240,18 +1257,6 @@ jobs:
         fi
         git commit -m "Release $VERSION: regenerate API audit baseline" || true
         popd
-    - name: Bump Colab URL tag refs
-      if: "${{ matrix.workspace.bump_colab_urls == true }}"
-      run: |
-        VERSION="${{ needs.version_number.outputs.version_number }}"
-        pushd workspace
-        bash "$GITHUB_WORKSPACE/PyAutoHands/autohands/bump_colab_urls.sh" "$VERSION"
-        # Stage tracked-file modifications only — exactly what the URL bumper
-        # can produce (it rewrites existing *.rst/*.md/*.ipynb/*.py in place).
-        # The former `git add -A` also swept unrelated leftovers into this
-        # commit under a misleading message (#156 step 2).
-        git add -u
-        git commit -m "Release $VERSION: bump Colab URL tag refs" || true
     - name: Mint App token (push main + tag)
       # Minted immediately before the push: tokens live one hour and the
       # notebook/baseline legs above can run long. This workspace only.
