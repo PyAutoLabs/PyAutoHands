@@ -1462,6 +1462,33 @@ def find_scripts_in_folder(directory: str) -> List[Path]:
     )
 
 
+def shard_of(files: List[Path], shard) -> List[Path]:
+    """
+    One part of a list of files, for a gate which splits its list over several machines.
+
+    ``shard`` is ``"2of3"`` for the second of three parts, which holds every third file starting at the second.
+    The parts together hold every file once. ``None`` or ``""`` returns the whole list. A part can be empty, if the
+    list is shorter than the number of parts.
+
+    Raises
+    ------
+    ValueError
+        If ``shard`` is anything else. Running the wrong scripts, or none, would be a vacuously green gate.
+    """
+    if not shard:
+        return files
+
+    match = re.fullmatch(r"([0-9]+)of([0-9]+)", shard)
+    index, total = (int(n) for n in match.groups()) if match else (0, 0)
+
+    if not 1 <= index <= total:
+        raise ValueError(f"SMOKE_SHARD is {shard!r}, expected for example '2of3'")
+
+    part = files[index - 1 :: total]
+    print(f"Shard {index} of {total}: {len(part)} of the {len(files)} files in the list")
+    return part
+
+
 def files_from_list(directory: str, list_path) -> List[Path]:
     """
     Resolve an explicit allowlist of scripts to run, in the allowlist's own order.

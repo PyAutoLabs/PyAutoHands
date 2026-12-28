@@ -7,6 +7,9 @@ of vendoring its own copy of the loop. These tests pin the four behaviours the
 vendored copies relied on, so a collapsed workspace runner cannot lose them.
 """
 
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,7 +19,7 @@ PROJECT_ROOT = Path(__file__).parent.parent
 AUTOHANDS_DIR = PROJECT_ROOT / "autohands"
 sys.path.insert(0, str(AUTOHANDS_DIR))
 
-from build_util import execute_scripts_in_folder, files_from_list  # noqa: E402
+from build_util import execute_scripts_in_folder, files_from_list, shard_of  # noqa: E402
 from result_collector import RunReport, Status  # noqa: E402
 
 
@@ -201,3 +204,52 @@ def test_a_listed_missing_file_fails_even_if_no_run_names_it(workspace):
     by_name = {Path(r.file).name: r for r in report.results}
     assert by_name["gone_and_excluded.py"].status == Status.FAILED
     assert "top_level.py" in by_name
+
+
+@pytest.mark.parametrize("total", [1, 2, 3, 7])
+def test_the_shards_of_a_list_hold_every_file_once(total):
+    files = [Path(f"{i}.py") for i in range(5)]
+
+    parts = [shard_of(files, f"{i}of{total}") for i in range(1, total + 1)]
+
+    assert sorted(sum(parts, [])) == files
+    # A part keeps the order of the list, and the parts have about the same size.
+    assert all(part == sorted(part) for part in parts)
+    assert max(map(len, parts)) - min(map(len, parts)) <= 1
+
+
+@pytest.mark.parametrize("shard", [None, ""])
+def test_no_shard_is_the_whole_list(shard):
+    files = [Path("a.py"), Path("b.py")]
+
+    assert shard_of(files, shard) == files
+
+
+@pytest.mark.parametrize("shard", ["0of2", "3of2", "1/2", "of", "1of0", "-1of2", "x"])
+def test_a_bad_shard_is_an_error_not_an_empty_run(shard):
+    with pytest.raises(ValueError, match="SMOKE_SHARD"):
+        shard_of([Path("a.py")], shard)
+
+
+def test_the_runner_runs_only_its_shard(workspace):
+    """`SMOKE_SHARD` reaches the runner through the environment, so no workspace runner has to change."""
+    (workspace / "config" / "build").mkdir(parents=True)
+    (workspace / "smoke_tests.txt").write_text("top_level.py\na.py\nsub_directory/sub.py\n")
+
+    def run(shard):
+        return subprocess.run(
+            [sys.executable, str(AUTOHANDS_DIR / "run_python.py"), "p", "scripts",
+             "--list", "smoke_tests.txt", "--report-dir", f"results_{shard}"],
+            cwd=workspace, env={**os.environ, "SMOKE_SHARD": shard}, capture_output=True, text=True,
+        )
+
+    def ran(shard):
+        assert run(shard).returncode == 0
+        timings = json.loads((workspace / f"results_{shard}" / "smoke_timings.json").read_text())
+        return sorted(entry["entry"] for entry in timings["entries"])
+
+    first, second = ran("1of2"), ran("2of2")
+
+    assert [Path(entry).name for entry in first] == ["sub.py", "top_level.py"]
+    assert [Path(entry).name for entry in second] == ["a.py"]
+    assert run("3of2").returncode == 1

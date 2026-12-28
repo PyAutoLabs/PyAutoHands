@@ -1,3 +1,4 @@
+import os
 import sys
 import yaml
 from pathlib import Path
@@ -147,9 +148,13 @@ if __name__ == "__main__":
     files = None
     if args.list_file:
         try:
-            files = build_util.files_from_list(directory, args.list_file)
-        except FileNotFoundError as e:
-            # A missing list is a configuration error, not a notebook failure.
+            files = build_util.shard_of(
+                build_util.files_from_list(directory, args.list_file),
+                # Set by PyAutoHeart's smoke-tests.yml when a workspace splits its gate.
+                shard=os.environ.get("SMOKE_SHARD"),
+            )
+        except (FileNotFoundError, ValueError) as e:
+            # A missing list or a bad shard is a configuration error, not a notebook failure.
             # Running nothing and exiting 0 would be a vacuously green gate.
             print(f"ERROR: {e}", file=sys.stderr)
             sys.exit(1)
